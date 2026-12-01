@@ -286,6 +286,16 @@ tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plu
 
 至于插件包自己的目录被 Windows 拒绝改名（`ERR_PNPM_EPERM`），那是 pnpm 的整目录替换与杀毒/索引扫描撞车，不是本插件运行期持有的句柄：包内没有原生模块、没有安装期脚本，二进制与技能都在 `$DSH_HOME/matlab`。能做的只有把要替换的东西变少（上面的包裁剪），并把恢复路径写清楚：市场会把 `package.json` 与 `pnpm-lock.yaml` 恢复原样，退出 DSH 再装一次即可。
 
+### 4.15 Linux：软链、没有显示器、以及“桌面”这个词
+
+插件的连接逻辑本来是平台无关的，但有两处把 Windows 的默认值当成了普适事实，到了 Linux 服务器上就变成错的：
+
+**PATH 上的 `matlab` 常常不在安装目录里。** Windows 装完 MATLAB 后 `where matlab` 直接给出 `<root>\bin\matlab.exe`，所以“往上两级就是安装根”成立。Linux 上管理员更愿意把启动器放进 `PATH`：`/usr/local/bin/matlab → /usr/local/MATLAB/R2025b/bin/matlab`。按链接位置往上两级得到的是 `/usr/local`——它确实是个目录，也确实是 `bin` 的父目录，于是旧逻辑把它当成安装根交给 `--matlab-root`，服务再去猜。现在发现阶段先 `realpath()` 解开软链，并要求结果目录具备 MATLAB 自身的布局（`bin/` **且** `toolbox/`）；不满足就当作“PATH 没有告诉我们”，继续走平台安装目录。这条判断比“目录存在”严格，正是它把 `/usr/local` 挡在外面。
+
+**“桌面”是一扇只在有屏幕的机器上存在的窗口。** `--matlab-display-mode` 默认 `desktop` 在 Windows/macOS 上是对的：用户与 MATLAB 共用一个屏幕。DSH 的网页版通常跑在服务器上，那里没有 `DISPLAY`，而厂商只在桌面存在时才把连接方名字写进窗口标题（`nodesktop` 下服务直接跳过这句问候，源码里写作 `skipping MCP connection title: MATLAB desktop not shown`）。所以默认值随平台走：Linux 用 `nodesktop`，把 MATLAB 当纯计算后端；需要那句问候时显式设回 `desktop` 并保证有 `DISPLAY`。这个默认在 schema 构造时决定（`DEFAULT_DISPLAY_MODE`），因为它描述的是**这台主机是什么**，不是某次调用要怎么做。
+
+这两处都不改变“插件不实现 MATLAB 能力”的边界：它们只影响**哪一份安装**被命名、**用哪种启动形态**去命名它。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：

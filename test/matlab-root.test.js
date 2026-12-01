@@ -44,6 +44,44 @@ test('resolves the installation above bin from PATH', async () => {
   assert.deepEqual(found, { root: '/usr/local/MATLAB/R2025b', source: 'PATH' })
 })
 
+test('follows a PATH symlink out of the installation folder', async () => {
+  // The Linux layout that made this wrong: the link lives in /usr/local/bin, the
+  // installation in /usr/local/MATLAB/R2025b, and /usr/local is not a MATLAB root.
+  const installations = new Set(['/usr/local/MATLAB/R2025b/bin', '/usr/local/MATLAB/R2025b/toolbox'])
+  const found = await discoverMatlabRoot({
+    env: {},
+    platform: 'linux',
+    isDirectory: async path => installations.has(path),
+    realpath: async path => (path === '/usr/local/bin/matlab' ? '/usr/local/MATLAB/R2025b/bin/matlab' : path),
+    run: async command => {
+      assert.equal(command, 'which')
+      return { code: 0, stdout: '/usr/local/bin/matlab\n', stderr: '' }
+    },
+    readdir: async () => [],
+  })
+  assert.deepEqual(found, { root: '/usr/local/MATLAB/R2025b', source: 'PATH' })
+})
+
+test('ignores a PATH entry that is not inside a MATLAB installation', async () => {
+  // `/usr/local` has a `bin` but no `toolbox`, so it must not be reported as a root;
+  // discovery continues to the platform folders and finds the real installation.
+  const found = await discoverMatlabRoot({
+    env: {},
+    platform: 'linux',
+    isDirectory: async path => path === '/usr/local/bin'
+      || path === '/usr/local/MATLAB/R2025b'
+      || path === '/usr/local/MATLAB/R2025b/bin'
+      || path === '/usr/local/MATLAB/R2025b/toolbox',
+    realpath: async path => path,
+    run: async () => ({ code: 0, stdout: '/usr/local/bin/matlab\n', stderr: '' }),
+    readdir: async directory => (directory === '/usr/local/MATLAB'
+      ? [{ name: 'R2025b', isDirectory: () => true, isSymbolicLink: () => false }]
+      : []),
+  })
+  assert.equal(found.source, 'platform-folder')
+  assert.equal(found.root, '/usr/local/MATLAB/R2025b')
+})
+
 test('parses MATLABROOT values out of reg query output', async () => {
   const output = [
     'HKEY_LOCAL_MACHINE\\SOFTWARE\\MathWorks\\MATLAB\\25.1',

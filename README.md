@@ -44,6 +44,18 @@ MathWorks 侧       │                                                         
 
 依赖只属于插件自己：`$DSH_HOME/matlab` 是唯一的存放位置。机器上 `~/.matlab/agentic-toolkits` 里的副本（MathWorks 安装器装的）**不会被读取或复用**，所以同一个 MATLAB 不会在 DSH 里出现两份版本不一致的二进制或技能。
 
+### 平台差异
+
+| 平台 | 自动发现 MATLAB 根 | 默认 `displayMode` |
+| --- | --- | --- |
+| Windows | `PATH`（`where matlab`）→ 注册表 → `C:\Program Files\MATLAB` | `desktop` |
+| macOS | `PATH` → `/Applications` | `desktop` |
+| Linux | `PATH`（**会先把符号链接解析到真实路径**）→ `/usr/local/MATLAB`、`/opt/MATLAB` | `nodesktop` |
+
+Linux 上常见 `matlab` 是指向安装目录的软链（例如 `/usr/local/bin/matlab → /usr/local/MATLAB/R2025b/bin/matlab`）。直接按链接位置往上两级会得到 `/usr/local`——那不是 MATLAB 安装根，传给 `--matlab-root` 只会让服务去猜。插件因此先解析真实路径，再要求该目录具备 MATLAB 的布局（`bin/` 与 `toolbox/`）；不符合就继续找平台安装目录，所以软链、包装脚本都不会让根目录指错。
+
+服务器上的 MATLAB 通常没有显示器，所以 Linux 默认 `nodesktop`：MATLAB 只作为计算后端运行，不尝试打开桌面。副作用是 MathWorks 只在有桌面时显示“`DeepSeek` is connected to MATLAB…”这句连接提示——`nodesktop` 下服务会跳过它（`agentName` 仍然用于 `clientInfo`，只是没有可见的桌面窗口可写）。需要那句话时把 `displayMode` 设为 `desktop`，并确认运行 DSH 的账户确实有 `DISPLAY`。
+
 唯一值得在 MATLAB 里做的一步是可选的共享会话：
 
 ```matlab
@@ -114,9 +126,9 @@ pnpm add file:/path/to/dsh-matlab
 | `serverName` | `matlab` | 工具前缀，最终形如 `mcp__matlab__evaluate_matlab_code` |
 | `toolCallTimeoutMs` | `600000` | 单次 MATLAB 调用上限；仿真/测试套件很慢，故默认 10 分钟 |
 | `failOnStartupError` | `false` | 为 `true` 时连接失败会让插件激活失败，而不是仅告警 |
-| `matlabRoot` | 自动 | 传给 `--matlab-root`；留空则按 环境变量 → PATH → 注册表 → 安装目录 顺序发现 |
+| `matlabRoot` | 自动 | 传给 `--matlab-root`；留空则按 环境变量 → PATH → 注册表 → 安装目录 顺序发现（Linux 上会先解析软链，详见“平台差异”） |
 | `sessionMode` | `auto` | `auto` 优先接管已 `shareMATLABSession()` 的会话，否则新开；`new` 总是新开；`existing` 只接管 |
-| `displayMode` | `desktop` | `nodesktop` 表示不弹 MATLAB 桌面 |
+| `displayMode` | Windows/macOS `desktop`，Linux `nodesktop` | `nodesktop` 表示不弹 MATLAB 桌面；无显示器的服务器上保持 `nodesktop` |
 | `initialWorkingFolder` | DSH 工作目录 | MATLAB 启动目录 |
 | `useWorkspaceFolder` | `false` | 勾选后忽略 `initialWorkingFolder`：每次调用 `evaluate_matlab_code` 时用**该对话的工作区（项目）目录**作为 MATLAB 当前文件夹（设置页“起始目录”上方开关） |
 | `initializeMatlabOnStartup` | `false` | 为 `true` 时 MCP 服务一启动就拉起 MATLAB |
@@ -417,6 +429,9 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 设置页“依赖”里本地 Tag 显示“未知” | 该工具包不是本插件装的（旧版本 `git clone` 的副本，或 `toolkitRoots` 指向的目录），没有记录 Release Tag；前者点一次“下载最新依赖”就会换成带 Tag 的官方发布包 |
 | 误点了“清空本地依赖” | 删除前必须再确认一次；确认后两个产物从 `$DSH_HOME/matlab` 移除，点“下载最新依赖”即可重新装回（`mcpServerPath` / `toolkitRoots` 指向的目录从未被删除） |
 | Windows 下 MATLAB 起不来且无日志 | MATLAB 需要 `WINDIR`；插件已显式透传，若仍失败请检查启动器环境 |
+| Linux 上 `status.matlab.root` 变成 `/usr/local` 这类目录 | 1.2.14 起已修：`PATH` 上的 `matlab` 是软链时先解析真实路径，并要求该目录同时有 `bin/` 与 `toolbox/`，否则继续找 `/usr/local/MATLAB`、`/opt/MATLAB`。旧版本可显式设 `matlabRoot` |
+| Linux 服务器上 MATLAB 工具调用卡住或很慢 | 确认 `displayMode` 是 `nodesktop`（Linux 默认值）。`desktop` 会要求 MATLAB 开一个服务器上没有的窗口；旧版本默认就是 `desktop`，可显式改成 `nodesktop` |
+| MATLAB 命令窗口没有出现“DeepSeek is connected to MATLAB” | `nodesktop` 下厂商会跳过这句连接提示（没有桌面窗口可写），属预期；需要它时设 `displayMode: desktop` 并保证 `DISPLAY` 可用 |
 | 首次启动卡在下载、最后进了恢复助手 | 直连 GitHub 在国内约 7 KB/s；先看日志里 `github: …` 一行用了哪条线路。把 DSH 市场的下载区域设为“中国区”，或设 `githubProxy` / `DSHM_GITHUB_PROXY`（见“首次下载”一节） |
 | 下载失败（企业代理） | DSH 启动器会把 `HTTPS_PROXY` 应用到 `fetch`；纯 Node 环境下需 `NODE_USE_ENV_PROXY=1`。也可手动下载二进制后设 `mcpServerPath` |
 | 日志出现 `checksum mismatch` 或 `incomplete download` | 加速线路返回的字节与 GitHub 公布的 `sha256` / 字节数不一致（镜像缓存截断，或被替换）。插件已删掉临时文件、拒绝安装，并尝试下一条线路；换一条前缀重试，持续出现说明该镜像不可信。直连 `api.github.com` 读不到摘要时日志会写明“本次未校验” |
@@ -434,7 +449,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 
 ```bash
 pnpm install         # 只为开发：装 @deepseek-ai/cordis，用于激活契约测试
-node --test          # 186 个用例；插件本身无构建步骤、无运行时依赖
+node --test          # 190 个用例；插件本身无构建步骤、无运行时依赖
 node scripts/release.mjs --dry-run   # 打 Release 包并校验包内结构（不推远端）
 node scripts/release.mjs             # 打标签、推 origin+gitee、发 Release 并上传资产
 ```

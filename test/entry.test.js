@@ -121,6 +121,16 @@ test('logs no telemetry unless the user opts back in', () => {
   assert.equal(plugin.Config.fields.disableTelemetry._default, true)
 })
 
+test('defaults the display mode to what this platform can actually show', () => {
+  // A desktop is a window on the machine running the server. A Linux host is
+  // usually a server with no screen, so asking MATLAB for its desktop there is
+  // asking for something nobody can see.
+  assert.equal(
+    plugin.Config.fields.displayMode._default,
+    process.platform === 'linux' ? 'nodesktop' : 'desktop',
+  )
+})
+
 test('re-exports the seams documented for integrators', () => {
   for (const name of [
     'assetCandidates',
