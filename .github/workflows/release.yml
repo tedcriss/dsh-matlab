@@ -60,7 +60,20 @@ jobs:
           for asset in $ASSETS; do
             if printf '%s\n' "$present" | grep -qx "$asset"; then
               echo "the release already carries $asset; leaving it alone"
-            else
-              gh release upload "$GITHUB_REF_NAME" "dist/$asset" --clobber
+              continue
+            fi
+            # No --clobber, ever. A concurrent publisher (the local release
+            # command uploads the archive it tested and hash-verified) must win:
+            # replacing its bytes with this job's independent `npm pack` would
+            # publish a second, differently-packed archive under the same name
+            # and version. An "already exists" refusal therefore just means the
+            # other publisher got there first.
+            if ! gh release upload "$GITHUB_REF_NAME" "dist/$asset"; then
+              if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$asset"; then
+                echo "another publisher added $asset while this job ran; keeping its bytes"
+              else
+                echo "could not upload $asset and no publisher supplied it" >&2
+                exit 1
+              fi
             fi
           done

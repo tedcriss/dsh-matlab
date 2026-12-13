@@ -390,7 +390,19 @@ async function remoteDigest(url, attemptLabel) {
 async function verifyAsset(tag, name, local) {
   const pinned = `https://github.com/tedcriss/dsh-matlab/releases/download/${tag}/${name}`
   console.log(`reading back ${pinned}…`)
-  const uploaded = await remoteDigest(pinned, pinned)
+  // The read-back is the only step here that depends on the network, so it
+  // retries: a connect timeout must not report a correct upload as a failure.
+  let uploaded
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      uploaded = await remoteDigest(pinned, pinned)
+      break
+    } catch (cause) {
+      if (attempt >= 3) throw cause
+      console.log(`  read-back attempt ${String(attempt)} failed (${cause instanceof Error ? cause.message : String(cause)}); retrying`)
+      await new Promise(resolve => setTimeout(resolve, 5_000))
+    }
+  }
   if (uploaded.digest !== local.digest) {
     throw new Error(`${name} hashes to ${uploaded.digest}, the local archive to ${local.digest}`)
   }
