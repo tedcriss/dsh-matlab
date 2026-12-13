@@ -22,7 +22,7 @@ function baseConfig(overrides = {}) {
     autoProvision: true,
     githubProxy: '',
     downloadRegion: 'auto',
-    provisionTimeoutMs: 300_000,
+    provisionTimeoutMs: 600_000,
     toolkitRoots: [],
     skillGroups: [],
     extensionFiles: [],
@@ -113,8 +113,8 @@ test('names the agent MATLAB displays, and rejects a name that could break the g
 })
 
 test('bounds a first-time transfer with a positive budget', () => {
-  assert.equal(resolveOptions(baseConfig({ provisionTimeoutMs: undefined })).provisionTimeoutMs, 300_000)
-  assert.equal(resolveOptions(baseConfig({ provisionTimeoutMs: 0 })).provisionTimeoutMs, 300_000)
+  assert.equal(resolveOptions(baseConfig({ provisionTimeoutMs: undefined })).provisionTimeoutMs, 600_000)
+  assert.equal(resolveOptions(baseConfig({ provisionTimeoutMs: 0 })).provisionTimeoutMs, 600_000)
   assert.equal(resolveOptions(baseConfig({ provisionTimeoutMs: 90_000 })).provisionTimeoutMs, 90_000)
 })
 

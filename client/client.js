@@ -320,7 +320,7 @@ window.__ModuleLoader__.load({
       toolCallTimeoutMs: '600000',
       startupTimeoutMs: '0',
       githubProxy: 'https://gh-proxy.com',
-      provisionTimeoutMs: '300000',
+      provisionTimeoutMs: '600000',
       provisionWaitMs: '0',
     }
 

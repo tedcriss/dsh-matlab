@@ -151,7 +151,7 @@ pnpm add file:/path/to/dsh-matlab
 | `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
 | `githubProxy` | 空（沿用 DSH） | GitHub 加速前缀，例如 `https://gh-proxy.com`；留空则沿用 DSH 已配置的加速（`DSHM_GITHUB_PROXY`，或 DSH 市场“GitHub 加速”里的自定义前缀） |
 | `downloadRegion` | `auto` | `auto` 跟随 DSH 市场选定的区域；`china` 强制中国区线路；`global` 直连。见下文“首次下载” |
-| `provisionTimeoutMs` | `300000` | 单次首次准备（下载二进制或安装工具包）的总预算；它只约束后台任务，不占用启动 |
+| `provisionTimeoutMs` | `600000` | 单次首次准备（下载二进制或安装工具包）的总预算；它只约束后台任务，不占用启动。Simulink 工具包源码包约 21 MB，慢线路需要这个余量 |
 | `provisionWaitMs` | `0` | 激活最多等首次准备多久（毫秒）。`0` 表示完全不阻塞启动，准备完成后自动挂载 |
 | `agentName` | `DeepSeek` | MATLAB 命令窗口里显示的 Agent 名（单行、≤ 80 字符） |
 | `toolkitRoots` | `[]` | 额外/替代的工具包目录；给定时优先。指向你自己的副本时，插件不会把它当成可更新/可替换的安装，激活时也不会再自动下载工具包（设置页仍可手动安装） |
@@ -202,7 +202,7 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 1. `githubProxy`（本插件的配置，最具体）；
 2. `DSHM_GITHUB_PROXY`（运维在环境里设置的覆盖值）；
 3. 当前 profile 的 `.dsh-market/state.json`——DSH 市场“GitHub 加速”保存的自定义前缀与下载区域；
-4. 区域：`downloadRegion` → 市场记录的 `region` → `global`。中国区线路表是 `gh-proxy.com` → `xsadwsd.kdns.fr` → `fastgit.cc` → 直连。`gh-proxy.com` 负责 GitHub API（版本与摘要）；另外两条负责包体。加速请求由插件自己的 `node:https` 传输发送，而不是全局 `fetch`：部分公共前缀会让 `fetch` 停在响应头之前，`https` 不会。
+4. 区域：`downloadRegion` → 市场记录的 `region` → `global`。中国区线路表是 `gh-proxy.com` → `ghproxy.imciel.com` → `fastgit.cc` → 直连。`gh-proxy.com` 负责 GitHub API（版本与摘要）；另外两条负责包体。`ghproxy.imciel.com` 在没有 `User-Agent` 时会返回 403，插件会为加速请求补一个 `dsh-matlab` 身份。加速请求由插件自己的 `node:https` 传输发送，而不是全局 `fetch`：部分公共前缀会让 `fetch` 停在响应头之前，`https` 不会。
 
 比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败——2026-11-10 本机日志里就是 `Host startup exceeded 60 seconds`，而那一刻插件正卡在首次下载上；即便走加速线路，首次准备也可能要 1～2 分钟，仍然超预算。所以首次获取被放到**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。
 
@@ -233,7 +233,7 @@ matlab-agentic: installed …\.dsh\matlab\bin\matlab-mcp-server.exe (19905376 by
 
 ```json
 "github": { "region": "china", "regionSource": "market", "proxy": null, "proxySource": "none",
-            "routes": ["gh-proxy.com", "xsadwsd.kdns.fr", "fastgit.cc", "direct"] },
+            "routes": ["gh-proxy.com", "ghproxy.imciel.com", "fastgit.cc", "direct"] },
 "server": { "path": "…\\matlab-mcp-server.exe", "source": "download", "downloaded": true,
             "route": "gh-proxy.com", "tag": "v0.16.0", "verified": true }
 ```
@@ -248,7 +248,7 @@ matlab-agentic: installed …\.dsh\matlab\bin\matlab-mcp-server.exe (19905376 by
     # provisionTimeoutMs: 600000         # 线路较慢时放宽单次首次准备的预算
 ```
 
-预算是硬边界：单次首次准备默认 300 秒，每条线路另有“无数据 30 秒即放弃”的看门狗；解压本身就发生在同一次预算里。一条坏线路最多浪费几十秒，不会把启动拖成“打不开”。
+预算是硬边界：单次首次准备默认 600 秒，每条线路另有 300 秒的单次尝试上限和“无数据 30 秒即放弃”的看门狗；解压本身就发生在同一次预算里。这样一条坏线路最多占用 300 秒，还会给下一条线路一次完整机会。默认 600 秒是为了 Simulink 工具包约 21 MB 的源码包——在中国大陆的公共镜像上它常以 80–120 kB/s 传输，300 秒刚好在最后几 MB 处耗尽；同时后台任务仍然是有界的，不会把启动拖成“打不开”。
 
 前缀只接受 `https://`、不含凭据与查询串——下载的是随后要执行的程序，明文或可改写的线路等于允许中间人替换它。环境变量里的值不合法时只在日志告警并忽略（那是运维的设置，不是本插件的配置）；`githubProxy` 配置不合法会直接激活失败，并给出可用的写法。前缀只影响“从哪里搬字节”，不决定“字节是否可信”：可信性由下一节的摘要校验兜底。
 
