@@ -66,11 +66,13 @@ jobs:
       - name: Plan the version
         id: plan
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           current=$(node -p "require('./package.json').version")
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            version='${{ inputs.version }}'
+            version="$INPUT_VERSION"
           else
             version="${GITHUB_REF_NAME#v}"
           fi
@@ -78,19 +80,24 @@ jobs:
             echo "\"$version\" is not a plain semver version" >&2
             exit 1
           }
-          if [ "${{ github.ref_type }}" = "tag" ] && [ "$version" != "$current" ]; then
-            echo "tag v$version does not match package.json ($current)" >&2
-            exit 1
-          fi
-          if [ "$version" != "$current" ]; then
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            # A tag checkout cannot carry a bump commit, so the tag has to name
+            # the version package.json already declares.
+            if [ "$version" != "$current" ]; then
+              echo "tag v$version does not match package.json ($current)" >&2
+              exit 1
+            fi
+            echo "bump=0" >> "$GITHUB_OUTPUT"
+          elif [ "$version" = "$current" ]; then
+            # Re-running a release is the retry path: nothing to bump.
+            echo "bump=0" >> "$GITHUB_OUTPUT"
+          else
             lowest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | head -1)
             if [ "$lowest" = "$version" ]; then
               echo "$version is not newer than package.json ($current)" >&2
               exit 1
             fi
             echo "bump=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "bump=0" >> "$GITHUB_OUTPUT"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "releasing $version (package.json has $current)"
