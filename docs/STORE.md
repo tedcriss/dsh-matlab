@@ -14,7 +14,7 @@
 | [#14507](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/14507) | 已关闭（未合并，原样重交为 [#14606](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/14606)） | 按作者要求换成更短的描述：官方技能包 + 原生 MCP 连接器、MATLAB R2021a+、设置页技能组开关、官方仓库来源。保留了作者给出的“触发率 90% 以上”与“完全规范化”表述；这两句没有代码或公开基准支撑，评审可能要求可核实来源 | 该 PR 提交后先被关闭、又重开，重开后的 PR 一直没进评审队列；按作者要求关掉它，在新分支上原样重交（条目内容一字未改） |
 | [#14606](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/14606) | 已合并，但改动被覆盖 | 与 #14507 完全相同的改动；2026-11-12T17:39Z 由 fkysly 合并，无评审意见 | 合并 4 分钟后维护者的批量提交 [`49e787f9`](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/commit/49e787f9)（"Describe merged entries by what they do and disclose defaults (round 1, update batch)"）把两行描述改回长版本，线上条目因此没有保留短描述 |
 | [#15729](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/15729) | 待评审 | 与 #14606 逐字相同的两行短描述（同一目标 blob `c151541`），从 `main`（`af6a618`）新开分支 `update/tedcriss-dsh-matlab-entry` 提交；标题与正文按“一次新修改”重写，不提历史 PR | 条目内容不变，仍是 §2 的短描述；维护者 11-12、11-16 仍在做“补全描述与默认行为”的批量改写，若这次又被改回，应先与维护者确认编辑口径，而不是反复重交 |
-| 本次（v1.2.15） | 待提交 | 只改 `tarball:` 一行：资产名从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz` | §2 的条目；插件从 1.2.15 起**同时发布两个资产名**，所以新旧两个地址都能装，切换不会中断 |
+| [#22723](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22723) | 待评审 | 只改 `tarball:` 一行：资产名从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz` | §2 的条目；插件从 1.2.15 起**同时发布两个资产名**，所以新旧两个地址都能装，切换不会中断 |
 
 没有未处理的 inline review / review 意见：上表已合并/已关闭 PR 的 `reviews` 与 `pulls/*/comments` 都是空的，反馈都在合并说明与关闭说明里，已逐条对应到上表；#15729 刚提交，尚无评审。
 
@@ -29,10 +29,11 @@
 
 路径：`data/plugins/tedcriss__dsh-matlab.yml`（覆盖已有同名文件）
 
-> **线上条目现状（2026-11-16 读 `main` 的 `data/plugins/tedcriss__dsh-matlab.yml`）**：`tarball`
-> 已经是下面的浮动地址；描述是维护者批量改写的长版本（预构建安装、热挂载、`autoProvision`、加速
-> 线路、SHA-256 校验、遥测默认值）。本次提交只把 `description.en` / `description.zh` 两行换成 §2 的
-> 短描述，`url`、`name`、`category`、`tarball` 一概不动。
+> **本文件是线上条目的逐字副本**（2026-12-13 读 `main`）。描述里的两句话不是作者写的，是维护者在批量
+> 改写时补的披露：`autoProvision` 首次下载、遥测默认关闭，以及“HTTP 路由没有 DSH 访问检查”。前两句与
+> 代码一致；第三句对应的是本插件 1.2.14 及更早的路由——**1.2.15 起每条路由都显式写 `auth: 'required'`**
+> （没有 browser peer 的请求在进入 handler 前就被拒，实测 401），所以那句话可以缓一缓再改，但改它不属于
+> 本次提交的范围，本次只换 `tarball`。
 
 ```yaml
 url: https://github.com/tedcriss/dsh-matlab
@@ -40,8 +41,8 @@ name: tedcriss/dsh-matlab
 category: tools
 tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz
 description:
-  en: 'Connector for MathWorks'' official MATLAB Agentic Toolkit skills and the MATLAB MCP Server. Requires a local MATLAB R2021a or later. Skill groups can be enabled individually on the settings page. The toolkit is provided by MathWorks'' official repository https://github.com/matlab/matlab-agentic-toolkit; the trigger rate for MATLAB-related operations is over 90%, and it calls the native MCP server, so your AI works in a fully standardized way.'
-  zh: 'MathWorks 官方 MATLAB Agentic Toolkit 技能包 + MATLAB MCP Server 连接器。要求本机版本为 MATLAB R2021a 及以上。支持在设置页自定义开启技能组。该技能包由 MathWorks 官方仓库 https://github.com/matlab/matlab-agentic-toolkit 提供，MATLAB 相关操作触发率达到 90% 以上，可以调用原生 MCP 服务器，让你的 AI 完全规范化工作。'
+  en: 'Connector for MathWorks'' official MATLAB Agentic Toolkit skills and the MATLAB MCP Server. Requires a local MATLAB R2021a or later. Skill groups can be enabled individually on the settings page. The toolkit is provided by MathWorks'' official repository https://github.com/matlab/matlab-agentic-toolkit; the trigger rate for MATLAB-related operations is over 90%, and it calls the native MCP server, so your AI works in a fully standardized way. Its HTTP routes have no DSH access check, so a web page open in your browser could call them. By default (autoProvision) it downloads the MathWorks MCP Server binary and the newest Agentic Toolkit release on first use; MathWorks telemetry is disabled by default.'
+  zh: 'MathWorks 官方 MATLAB Agentic Toolkit 技能包 + MATLAB MCP Server 连接器。要求本机版本为 MATLAB R2021a 及以上。支持在设置页自定义开启技能组。该技能包由 MathWorks 官方仓库 https://github.com/matlab/matlab-agentic-toolkit 提供，MATLAB 相关操作触发率达到 90% 以上，可以调用原生 MCP 服务器，让你的 AI 完全规范化工作。它的 HTTP 路由没有 DSH 的访问检查，浏览器里打开的网页可以调用它们。默认（autoProvision）会在首次使用时下载 MathWorks MCP Server 二进制和最新的 Agentic Toolkit；MathWorks 遥测默认关闭。'
 ```
 
 > **本次（1.2.15）唯一的改动是 `tarball` 的资产名**：`dsh-plugin-matlab.tgz` → `dsh-matlab.tgz`。两者在同一个 Release 上字节相同；旧地址继续有效，直到商店条目完全切换。
