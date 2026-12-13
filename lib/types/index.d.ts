@@ -71,9 +71,9 @@ export interface ConfigOptions {
   toolkitRoots: string[]
   /** Skill groups to load as `<kind>:<name>`; empty loads every group, a bare name matches every toolkit. */
   skillGroups: string[]
-  /** Mount no MATLAB Agentic Toolkit skill group at all; the MCP tools stay available. */
+  /** Load no MATLAB Agentic Toolkit skill group or MCP tool extension; the MCP server and the files on disk stay. */
   disableMatlabSkills: boolean
-  /** Mount no Simulink Agentic Toolkit skill group at all; the MCP tool extensions stay available. */
+  /** Load no Simulink Agentic Toolkit skill group or MCP tool extension; the MCP server and the files on disk stay. */
   disableSimulinkSkills: boolean
   /** Extra MCP tool definition files passed as `--extension-file`. */
   extensionFiles: string[]

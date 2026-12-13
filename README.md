@@ -156,8 +156,8 @@ pnpm add file:/path/to/dsh-matlab
 | `toolkitRoots` | `[]` | 额外/替代的工具包目录；给定时优先。指向你自己的副本时，插件不会把它当成可更新/可替换的安装，激活时也不会再自动下载工具包（设置页仍可手动安装） |
 | `skillGroups` | `[]`（全部） | 要加载的技能组，写成 `类型:组名`（例如 `simulink:signal-processing`，类型是 `matlab` 或 `simulink`）；留空或 `['*']` 加载两个工具包的全部组，写裸组名则匹配所有工具包里的同名组（旧版本配置的写法仍然有效） |
 | `extensionFiles` | `[]` | 额外 MCP 工具定义文件（MATLAB 与 Simulink 工具包各自 `mcp-server-extensions` 声明的 `tools.json` 会自动带上） |
-| `disableMatlabSkills` | `false` | 整体关闭 MATLAB 技能组：不挂载任何 MATLAB 技能目录，MCP Server 工具照常可用 |
-| `disableSimulinkSkills` | `false` | 整体关闭 Simulink 技能组：不挂载任何 Simulink 技能目录，Simulink 工具扩展与 MATLAB 工具照常可用 |
+| `disableMatlabSkills` | `false` | 整体关闭 MATLAB 工具包：它的技能组与 `tools.json` 工具扩展都不加载；MCP Server 本身与磁盘上的文件照常保留 |
+| `disableSimulinkSkills` | `false` | 整体关闭 Simulink 工具包：它的技能组与 `tools.json` 工具扩展都不加载；MCP Server 本身与磁盘上的文件照常保留 |
 | `watchSkills` | `true` | 工具包变更时热更新技能目录。两个工具包共用这一条监视器（技能提供方只有一个），所以它是“技能目录”一节里的一个开关，而不是每个模块各一个 |
 | `probe` / `probeTimeoutMs` | `true` / `20000` | 连接前做一次 MCP 握手探测 |
 | `statusRoute` | `true` | 提供 `GET /plugin/matlab/status` |
@@ -166,7 +166,7 @@ pnpm add file:/path/to/dsh-matlab
 
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
-- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
+- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
 - **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；可以关掉（后台继续），失败可重试。它只是提示，不挡住应用。
 
 设置保存后**立即生效**：页面通过 DSH 的 `settings` 服务写入 profile 补丁，DSH 把 volatile 变更提交给运行中的插件，插件收到 `loader/volatile-update` 后重新挂载受影响的部分（技能目录、MCP 桥）。直接在 `cordis.patch.yml` 里改这些字段效果相同。
@@ -322,7 +322,7 @@ Now you can use DeepSeek to work with MATLAB.
 
 最省事的是 **设置 → MATLAB → MATLAB 技能组 / Simulink 技能组**：两个模块都是可上下滚动的两列列表，左列是组名、右列是技能数；点开关后保存即生效，不用重启。每个模块的“全选 / 清空”只作用于自己的工具包，所以关掉一个 Simulink 组不会连带关掉同名的 MATLAB 组。标“必需”的组（Simulink 工具包的 `model-based-design-core`）勾选框已锁定为选中且禁用，点“清空”也会保留它——厂商声明每个用户都需要它，页面与 Host 都不允许关闭。
 
-每个模块顶部的“启用 MATLAB / Simulink 技能”是**整体开关**：关掉后这个工具包的所有技能目录都不挂载（连必需组也不挂载），MCP 工具仍在；逐个组的勾选状态会被保留，页面仍显示原来的勾选、只是置灰不可点，重新打开时原样恢复。走配置时写 `disableMatlabSkills: true` / `disableSimulinkSkills: true`。
+每个模块顶部的“启用 MATLAB / Simulink 技能与工具”是这个仓库的**总开关**：关掉后**该仓库提供的东西全部不加载**——所有技能目录不挂载（连必需组也不挂载），它的 `tools.json` 也不传给 MCP Server，等价于“这个工具包不存在”；但 MCP Server 本身、依赖表里的安装/更新，以及磁盘上的文件都不受影响。逐个组的勾选状态会被保留，页面仍显示原来的勾选、只是置灰不可点，重新打开时原样恢复（不需要重新下载）。走配置时写 `disableMatlabSkills: true` / `disableSimulinkSkills: true`。
 
 想写进配置就用下面三种写法（都在 profile 的 `cordis.patch.yml` 里覆盖 `matlab-agentic` 这一行）：
 

@@ -132,8 +132,8 @@ window.__ModuleLoader__.load({
         watch: '监视工具包变化',
         skillsTitle: '技能目录',
         watchNote: '两个工具包共用同一条监视器：工具包目录变化后，已挂载的技能会自动刷新。',
-        enableMatlabSkills: '启用 MATLAB 技能',
-        enableSimulinkSkills: '启用 Simulink 技能',
+        enableMatlabSkills: '启用 MATLAB 技能与工具',
+        enableSimulinkSkills: '启用 Simulink 技能与工具',
         moduleOff: '已整体关闭',
         updateKindTitle: '正在更新 MATLAB 依赖',
         progressTitle: '正在准备 MATLAB 依赖',
@@ -244,8 +244,8 @@ window.__ModuleLoader__.load({
         watch: 'Watch the toolkit',
         skillsTitle: 'Skill catalog',
         watchNote: 'Both toolkits share one watcher: when a toolkit directory changes, the mounted skills refresh.',
-        enableMatlabSkills: 'Enable MATLAB skills',
-        enableSimulinkSkills: 'Enable Simulink skills',
+        enableMatlabSkills: 'Enable MATLAB skills and tools',
+        enableSimulinkSkills: 'Enable Simulink skills and tools',
         moduleOff: 'Switched off',
         updateKindTitle: 'Updating MATLAB dependencies',
         progressTitle: 'Preparing MATLAB dependencies',
@@ -1011,11 +1011,12 @@ window.__ModuleLoader__.load({
      * save: the section's own required groups stay on, and the last switch in
      * the whole catalog cannot be turned off.
      *
-     * `enabled` is the module's master switch: when it is off no group of this
-     * toolkit is mounted, and every switch below it is disabled — but it keeps
-     * showing the stored check state, so turning the module back on restores
-     * exactly what was chosen before. The rows are dimmed by their disabled
-     * inputs, which is the "switched off" look the user asked for.
+     * `enabled` is the module's master switch: when it is off nothing from this
+     * toolkit is loaded — no skill group and no MCP tool extension — and every
+     * switch below it is disabled. It keeps showing the stored check state, so
+     * turning the module back on restores exactly what was chosen before. The
+     * rows are dimmed by their disabled inputs, which is the "switched off" look
+     * the user asked for.
      */
     function GroupsSection({ t, view, setting, title, emptyText, groups, editable, selected, onSelected, enabled, masterLabel, masterEditable, onEnabled }) {
       const sectionIds = groups.map(groupKey)

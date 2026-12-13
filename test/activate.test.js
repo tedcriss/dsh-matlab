@@ -801,9 +801,12 @@ test('a catalog switched off mounts no group but leaves the other one alone', as
   assert.deepEqual(status.skills.map(group => group.name), ['core', 'extra'])
   assert.deepEqual(status.toolkit.map(toolkit => toolkit.kind), ['matlab', 'simulink'])
 
-  // Its MCP tool extension is a tool, not a skill: switching the skills off
-  // must not take the tools away.
-  assert.ok(mounts[1].config.args.includes(`--extension-file=${join(simulinkToolkit, 'tools', 'tools.json')}`))
+  // The switch covers everything the repository provides, its `tools.json`
+  // included; the MCP server itself is still mounted.
+  assert.ok(
+    !mounts[1].config.args.includes(`--extension-file=${join(simulinkToolkit, 'tools', 'tools.json')}`),
+    'a switched-off toolkit must not contribute its MCP tool extension',
+  )
 
   const route = webServer.registered.find(entry => entry.path === API_PATHS.state)
   const view = await (await route.resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
@@ -830,6 +833,7 @@ test('switching both catalogs off leaves the MCP tools mounted', async t => {
     mcpServerPath: binary,
     disableMatlabSkills: true,
     disableSimulinkSkills: true,
+    extensionFiles: [join(dir, 'user-tools.json')],
   }), seams(binary))
 
   assert.equal(status.phase, 'ready')
@@ -837,6 +841,12 @@ test('switching both catalogs off leaves the MCP tools mounted', async t => {
   // One mount only: the MCP client. No skill provider is registered at all.
   assert.equal(mounts.length, 1)
   assert.equal(mounts[0].config.transport, 'stdio')
+  // No repository tool extension is passed; a file the user configured is
+  // their own and still reaches the server.
+  assert.deepEqual(
+    mounts[0].config.args.filter(argument => String(argument).startsWith('--extension-file=')),
+    [`--extension-file=${join(dir, 'user-tools.json')}`],
+  )
 })
 
 test('a first-time fetch never holds activation, because DSH abandons a slow start', async t => {  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))

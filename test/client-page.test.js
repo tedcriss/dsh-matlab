@@ -374,7 +374,7 @@ test('the page draws both toolkits and one dependency row for each', async () =>
   const switchLabels = elements(page.rendered, 'button')
     .filter(node => node.props.role === 'switch')
     .map(node => node.props['aria-label'])
-  assert.deepEqual(switchLabels.slice(0, 3), ['监视工具包变化', '启用 MATLAB 技能', '启用 Simulink 技能'])
+  assert.deepEqual(switchLabels.slice(0, 3), ['监视工具包变化', '启用 MATLAB 技能与工具', '启用 Simulink 技能与工具'])
   assert.equal(switchLabels.filter(label => label === '监视工具包变化').length, 1)
   // Every group of both catalogs has a switch, and all of them start on.
   const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
@@ -418,7 +418,7 @@ test('a Host from before the Simulink support gets one module and bare group nam
   // shows the switch locked instead of letting the save fail.
   const master = elements(page.rendered, 'button')
     .filter(node => node.props.role === 'switch')
-    .find(node => node.props['aria-label'] === '启用 MATLAB 技能')
+    .find(node => node.props['aria-label'] === '启用 MATLAB 技能与工具')
   assert.equal(master.props.disabled, true)
 
   switches.at(-1).props.onChange({ target: { checked: false } })
@@ -438,7 +438,7 @@ test('a catalog switched off mounts no switch and keeps the saved selection', as
   const page = await openPage()
   const master = elements(page.rendered, 'button')
     .filter(node => node.props.role === 'switch')
-    .find(node => node.props['aria-label'] === '启用 Simulink 技能')
+    .find(node => node.props['aria-label'] === '启用 Simulink 技能与工具')
   assert.ok(master, 'the Simulink module must have its own master switch')
   master.props.onClick()
   await page.settle()
@@ -475,6 +475,7 @@ test('a Host without the master-switch fields locks them and says why', async ()
   const masters = elements(page.rendered, 'button')
     .filter(node => node.props.role === 'switch')
     .filter(node => String(node.props['aria-label'] ?? '').startsWith('启用 '))
-  assert.deepEqual(masters.map(node => node.props['aria-label']), ['启用 MATLAB 技能', '启用 Simulink 技能'])
+  assert.deepEqual(masters.map(node => node.props['aria-label']), ['启用 MATLAB 技能与工具', '启用 Simulink 技能与工具'])
   assert.ok(masters.every(node => node.props.disabled === true))
 })
+
