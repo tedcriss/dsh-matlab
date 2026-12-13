@@ -11,6 +11,8 @@ const svgPaths = [...icon.matchAll(/\bd="([^"]+)"/gu)].map(match => match[1].rep
 /** Path data, whitespace-normalized, from the inline icon in the client module. */
 const iconComponent = (() => {
   const start = client.indexOf('function PluginIcon')
+  // The component ends where the composer's own styles begin, so the menu's
+  // inline icons cannot be mistaken for the Settings mark.
   const end = client.indexOf('const COMPOSER_STYLES', start)
   return start >= 0 && end > start ? client.slice(start, end) : ''
 })()
