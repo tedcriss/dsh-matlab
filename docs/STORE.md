@@ -15,6 +15,11 @@
 > 同时这次把“触发率 90% 以上”“完全规范化”两句换成可核实表述（“调用原生 MCP 服务器”），并把 1.2.15
 > 起路由已显式 `auth: 'required'` 的事实写进描述——原条目里“HTTP 路由没有 DSH 访问检查”那句已经过时。
 
+> **1.3.9（2026-12-13）：下载可取消、只替换真正有更新的依赖、新增 http(s)/socks5 代理开关。** 条目描述里
+> 没有描述下载行为，所以**这次不需要改任何字段**；下次若有别的改动要开 PR，可以在描述里补一句可核实的
+> 能力说明，例如 `only outdated dependencies are replaced, a running download can be cancelled, and an
+> http(s)/SOCKS5 proxy can carry both the update check and the download`。
+
 ## 0. 已有 PR 与审查意见（截至 2026-11-16）
 
 | PR | 状态 | 审查结论 | 本次条目如何处理 |

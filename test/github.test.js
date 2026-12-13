@@ -291,3 +291,32 @@ test('keeps every configured prefix when the plugin setting lists several', asyn
   assert.deepEqual(acceleration.proxies, ['https://a.example', 'https://b.example'])
   assert.deepEqual(acceleration.routes, ['https://a.example', 'https://b.example', null])
 })
+
+test('a traffic proxy replaces the acceleration routes instead of stacking on them', async t => {
+  const profile = await makeProfile(t, { region: 'china', githubProxy: 'https://from-market.example' })
+  const acceleration = await resolveGithubAcceleration({
+    // A configured prefix and a China region are both present; neither may
+    // survive, because the proxy already carries the bytes.
+    githubProxy: 'https://from-config.example',
+    githubProxies: ['https://from-config.example'],
+    downloadRegion: 'china',
+    proxy: { protocol: 'http:', host: '192.168.6.1', port: 38151 },
+    profileDirectory: profile,
+    env: { DSHM_GITHUB_PROXY: 'https://from-env.example' },
+  })
+  assert.deepEqual(acceleration.routes, [null], 'the proxy dials github.com itself')
+  assert.equal(acceleration.proxy, null)
+  assert.deepEqual(acceleration.proxies, [])
+  assert.equal(acceleration.source, 'proxy')
+  assert.equal(acceleration.trafficProxy, 'http://192.168.6.1:38151')
+})
+
+test('a proxy with credentials keeps them out of the reported route', async () => {
+  const acceleration = await resolveGithubAcceleration({
+    downloadRegion: 'global',
+    proxy: { protocol: 'socks5:', host: 'proxy.example', port: 1080, auth: { username: 'user', password: 'secret' } },
+    env: {},
+  })
+  assert.equal(acceleration.trafficProxy, 'socks5://proxy.example:1080')
+  assert.ok(!acceleration.trafficProxy.includes('secret'))
+})

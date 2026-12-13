@@ -61,6 +61,10 @@ export interface ConfigOptions {
   autoProvision: boolean
   /** HTTPS GitHub acceleration prefix, for example `https://gh-proxy.com`; empty follows DSH's own setting. */
   githubProxy: string
+  /** Send update checks and downloads through `proxyUrl` instead of the acceleration prefixes. */
+  useProxy: boolean
+  /** Proxy address: `http://host:port`, `https://host:port` or `socks5://host:port`, optionally with `user:password@`. Required when `useProxy` is on. */
+  proxyUrl: string
   /** Download region; `auto` follows DSH's market setting. */
   downloadRegion: 'auto' | 'china' | 'global'
   /** Budget for one first-time transfer (binary download or toolkit clone) in milliseconds. */
@@ -355,17 +359,50 @@ export declare function resolveGithubAcceleration(options?: {
   githubProxy?: string | null
   githubProxies?: readonly string[]
   downloadRegion?: 'auto' | 'china' | 'global'
+  /** A parsed traffic proxy from {@link parseProxyUrl}; it replaces the route chain. */
+  proxy?: ParsedProxy
   profileDirectory?: string
   env?: NodeJS.ProcessEnv
   log?: (entry: { level: string; message: string }) => void
 }): Promise<{
   region: 'china' | 'global'
-  regionSource: 'config' | 'market' | 'default'
+  regionSource: 'config' | 'market' | 'default' | 'proxy'
   proxy: string | null
   proxies: string[]
-  source: 'config' | 'environment' | 'market' | 'none'
+  source: 'config' | 'environment' | 'market' | 'none' | 'proxy'
   routes: (string | null)[]
+  /** `scheme://host:port` of the proxy in use, without credentials; `undefined` otherwise. */
+  trafficProxy?: string
 }>
+
+/** One parsed traffic proxy: HTTP(S) `CONNECT` or SOCKS5. */
+export interface ParsedProxy {
+  readonly protocol: 'http:' | 'https:' | 'socks5:'
+  readonly host: string
+  readonly port: number
+  readonly auth?: { readonly username: string; readonly password: string }
+}
+
+/**
+ * Parse one proxy address.
+ * @param value - the configured address.
+ * @returns the parsed proxy, or `undefined` when unusable.
+ */
+export declare function parseProxyUrl(value: unknown): ParsedProxy | undefined
+
+/**
+ * Name a parsed proxy without its credentials.
+ * @param proxy - a parsed proxy.
+ * @returns `scheme://host:port`, or `undefined`.
+ */
+export declare function proxyLabel(proxy: ParsedProxy | undefined): string | undefined
+
+/**
+ * Build the `fetch` the download code uses when a proxy is configured.
+ * @param proxy - a parsed proxy.
+ * @returns a fetch implementation that tunnels every request through it.
+ */
+export declare function createProxyFetch(proxy: ParsedProxy): typeof fetch
 
 /** One artifact's version comparison, as the Settings page shows it. */
 export interface UpdateStatus {
@@ -424,6 +461,7 @@ export declare function latestRelease(options?: {
   label?: string
   routes?: readonly (string | null)[]
   fetchImpl?: typeof fetch
+  signal?: AbortSignal
   timeoutMs?: number
   log?: (entry: { level: string; message: string }) => void
 }): Promise<{ tag: string; route: string | null; source: 'api' | 'page' }>
@@ -443,9 +481,10 @@ export declare function releaseTagFromText(text: unknown): string | undefined
 export declare function latestServerRelease(options?: {
   routes?: readonly (string | null)[]
   fetchImpl?: typeof fetch
+  signal?: AbortSignal
   timeoutMs?: number
   log?: (entry: { level: string; message: string }) => void
-}): Promise<{ tag: string; version: string; route: string | null; source: 'api' | 'page' }>
+}): Promise<{ tag: string; version: string; route: string | null; source: 'api' | 'page' | 'jsdelivr' }>
 
 /** Repository and folder names of one installable toolkit. */
 export interface ToolkitSource {
@@ -491,6 +530,13 @@ export interface ToolkitInstallOptions {
   tag?: string
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  /** Aborts the transfer; the staged copy is then deleted and the installed one kept. */
+  signal?: AbortSignal
+  /**
+   * Runs after a complete extraction and before the installed folder is
+   * replaced, so the caller can close whatever is reading the old catalog.
+   */
+  beforeReplace?: () => void | Promise<void>
   onAttempt?: (attempt: { route: string | null }) => void
   onProgress?: (progress: { bytes: number; totalBytes?: number }) => void
   log?: (entry: { level: string; message: string }) => void
@@ -644,6 +690,11 @@ export declare function resolveOptions(config: ConfigOptions): {
   mcpServerPath?: string
   autoProvision: boolean
   githubProxy?: string
+  githubProxies: string[]
+  useProxy: boolean
+  proxyUrl?: string
+  /** The parsed proxy the transport uses; `undefined` while the switch is off. */
+  proxy?: ParsedProxy
   downloadRegion: 'auto' | 'china' | 'global'
   provisionTimeoutMs: number
   provisionWaitMs: number

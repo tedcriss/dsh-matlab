@@ -213,7 +213,7 @@ function buttons(nodes) {
 }
 
 /** The payload the page reads, built by the Host's own projection. */
-function pagePayload({ legacy = false, previousRelease = false, platform = 'win32', unresolved = false } = {}) {
+function pagePayload({ legacy = false, previousRelease = false, platform = 'win32', unresolved = false, progress } = {}) {
   const group = (kind, index, required = false) => ({
     id: `${kind}:group-${index}`,
     name: `group-${index}`,
@@ -244,7 +244,7 @@ function pagePayload({ legacy = false, previousRelease = false, platform = 'win3
       { kind: 'simulink', displayName: 'Simulink Agentic Toolkit', root: 'C:\\simulink', tag: 'SATK-2026.12.b', managed: true },
     ],
     github: { region: 'global', regionSource: 'default', proxy: null, proxySource: 'none', routes: ['direct'] },
-    progress: { active: false, stage: 'idle' },
+    progress: progress ?? { active: false, stage: 'idle' },
     skills: [],
     probe: { ok: true, tools: [], resources: [] },
     warnings: [],
@@ -538,4 +538,74 @@ test('a Host without the master-switch fields locks them and says why', async ()
     .filter(node => String(node.props['aria-label'] ?? '').startsWith('启用 '))
   assert.deepEqual(masters.map(node => node.props['aria-label']), ['启用 MATLAB 技能与工具', '启用 Simulink 技能与工具'])
   assert.ok(masters.every(node => node.props.disabled === true))
+})
+
+test('the proxy switch hides the acceleration settings and demands an address', async () => {
+  const page = await openPage()
+  const switchNamed = label => elements(page.rendered, 'button')
+    .filter(node => node.props.role === 'switch')
+    .find(node => node.props['aria-label'] === label)
+  const inputById = id => elements(page.rendered, 'input').find(node => node.props.id === id)
+
+  // Off: the GitHub acceleration settings are the ones on offer.
+  assert.ok(inputById('mp-section-github-proxy'), 'the prefix field must be visible while the proxy is off')
+  assert.ok(switchNamed('使用代理'), 'the proxy switch belongs to the download section')
+  assert.equal(inputById('mp-section-proxy-url'), undefined)
+
+  switchNamed('使用代理').props.onClick()
+  await page.settle()
+
+  // On: one address replaces the prefix, the region and the route chain — the
+  // two answer the same question and cannot both be in force.
+  assert.equal(inputById('mp-section-github-proxy'), undefined, 'the prefix field must be hidden')
+  assert.equal(
+    elements(page.rendered, 'div').some(node => node.props['aria-labelledby'] === 'mp-section-download-region'),
+    false,
+    'the download-region choice must be hidden',
+  )
+  const address = inputById('mp-section-proxy-url')
+  assert.ok(address, 'the proxy address field must appear')
+  assert.equal(address.props.placeholder, 'http://127.0.0.1:8080')
+  assert.equal(address.props.value, '')
+
+  // Saving a switch without an address would store a setting that cannot work.
+  buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
+  await page.settle()
+  assert.equal(page.posts.filter(post => post.url.endsWith('/config')).length, 0)
+  assert.ok(textOf(page.rendered[0]).includes('打开代理后必须填写代理地址'))
+
+  address.props.onChange({ target: { value: 'socks5://127.0.0.1:1080' } })
+  await page.settle()
+  buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
+  await page.settle()
+
+  const posted = page.posts.filter(post => post.url.endsWith('/config')).at(-1)
+  assert.equal(posted.body.patch.useProxy, true)
+  assert.equal(posted.body.patch.proxyUrl, 'socks5://127.0.0.1:1080')
+  assert.ok(!('githubProxy' in posted.body.patch), 'a hidden field must not travel as an edit')
+})
+
+test('the running download offers a cancel in the dependency section', async () => {
+  const page = await openPage({
+    progress: {
+      kind: 'install',
+      active: true,
+      stage: 'toolkit',
+      toolkit: 'matlab',
+      bytes: 1_048_576,
+      totalBytes: 3_359_163,
+      route: 'gh-proxy.com',
+      startedAt: Date.now() - 5_000,
+    },
+  })
+  const text = textOf(page.rendered[0]).replace(/\s+/gu, ' ')
+  assert.ok(text.includes('已下载'), 'the section must report the transfer it can cancel')
+  const cancel = buttons(page.rendered).find(entry => entry.text === '取消下载')
+  assert.ok(cancel, 'a running download must offer a cancel')
+
+  cancel.node.props.onClick()
+  await page.settle()
+  const posted = page.posts.filter(post => post.url.endsWith('/cancel'))
+  assert.equal(posted.length, 1, 'the cancel must reach the Host, not only the page')
+  assert.ok(textOf(page.rendered[0]).includes('下载已取消'), 'the page must confirm the request')
 })

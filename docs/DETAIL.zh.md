@@ -11,6 +11,7 @@
 - **官方技能，专业加持**：MATLAB 技能覆盖信号处理、雷达、图像、AI、优化等领域；Simulink 技能覆盖基于模型的设计、验证、代码生成与物理建模。两者都来自 MathWorks 官方仓库。
 - **技能按需开启**：设置页里 MATLAB 技能组与 Simulink 技能组各占一个模块，可以只保留与你的工作相关的组，减少上下文占用，让技能选择更聚焦。这也符合 [MathWorks 官方建议](https://github.com/matlab/matlab-agentic-toolkit#run-matlab-workflows-using-agent-skills) 的 Agent 使用方式。
 - **少些配置，尽快开工**：自动发现本机 MATLAB，首次启用自动下载官方 MCP Server 与两套技能包；依赖更新也能在设置页完成。
+- **下载由你控制**：“下载最新依赖”只下载真正有更新的依赖，已经是最新 Release 的不会被重装；下载过程中可以随时取消，而且**新副本完整且校验通过之前不会替换**，所以取消或失败都不会弄坏正在使用的安装。如果所在网络只能通过代理访问 GitHub，打开内置的 http(s) / SOCKS5 代理开关即可，检查更新与下载都会走它。
 - **跨平台、跨版本**：Windows、macOS 与 Linux（无显示器时自动用 `nodesktop`）；支持 DSH 0.2.3 至 0.3.x（`engines.dsh` 已声明），工具定义过多时还可切换为按需加载。
 - **对话内快捷入口**：发送框左侧的 MATLAB 按钮可一键重置 MCP 连接，或直接打开插件详情页；重置只重建连接，不会删除 MATLAB、技能包或设置。
 

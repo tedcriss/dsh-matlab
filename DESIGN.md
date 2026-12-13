@@ -232,7 +232,7 @@ Cordis 的 `Fiber._execute` 会校验插件激活的**返回值**：函数算 di
 依赖是一张三列表（模块 / 本地 Tag / 最新 Tag），节头右侧放三个动作：本地列来自 `--version` 里的 `vX.Y.Z` 与安装目录里 `.dsh-matlab-release.json` 记的 Tag（旧版 `git clone` 的副本没有这个文件，显示“未知”而不是编一个版本）；产物确实不存在才写“未安装”。首版把“还没比较”直接渲染成“未安装”，让一个已经挂载了 24 组技能的工具包看起来缺失，这是必须避免的误报：状态投影要么来自磁盘事实，要么明确说“尚未检查”。1.1.7 起同一张表取代了原来的“更新依赖”和“维护”两张卡，并给出三个动作：
 
 - **检查更新**：只读探测。MCP Server 与工具包都看 `releases/latest`——与安装时 `releases/latest/download/…` 指向同一个 release；某条线路拒绝或限流 `api.github.com` 时，退到发布页本身（`og:url` 里的 tag 就是 `releases/latest` 指向的那个），所以限流不会让检查整体失败。最新列**即使与本地相同也写出官方 Tag**：用户问的是“官方现在是哪一版”，不是“要不要更新”。
-- **下载最新依赖**：只在两种情况下可点——本地缺少任一产物，或检查后发现官方 Tag 与本地不同。它**不复用**磁盘上的旧副本：先 dispose 正在跑的 MCP 桥与技能目录，删掉插件自己的两份产物，再走与首次安装相同的后台路径重新下载并挂载（`kind: install`）。这样按钮承诺的“最新”是确定的，而不是“旧的 + 补丁”。
+- **下载最新依赖**：只在两种情况下可点——本地缺少任一产物，或检查后发现官方 Tag 与本地不同。它**先检查再决定动哪个**：缺失的安装、Tag 不同的替换、已经最新的不碰；每次替换都是“先下载校验、后停旧就位”，任何一步失败或取消都不会让磁盘上的旧版本消失（§4.18）。全部最新时它直接回答 `upToDate`，不发下载请求。
 - **清空本地依赖**：删除 `$DSH_HOME/matlab` 下插件安装的二进制与工具包，删前必须过一层二次确认（破坏性动作不能一点就走）。它只动插件自己的文件：`mcpServerPath` 与 `toolkitRoots` 指向的目录从不参与删除，`toolkitRoots` 里的工具包也不参与版本比较——那是用户的目录，不是插件的安装。
 
 比较规则：MCP Server 是 semver（逐段数值比较，镜像晚同步不会触发“降级”）；工具包是月度发布 Tag（`MATK-2026.11.a`），相等即最新，不做数值比较。
@@ -337,6 +337,56 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 
 限制：`manifest.yaml` 里没有类型字段，`kind` 只能从 `display-name` 与目录名推断；用户自建的裁剪目录因此可能落进 `other`，页面会为它单独显示一个模块，而不是把它当成 MATLAB 的技能组。
 
+### 4.18 只替换有更新的、先下载后替换、随时可以取消
+
+依赖的安装路径原本是“缺什么装什么”，而“下载最新依赖”是**先清后下**：停掉两个挂载、删掉三份产物、再按首次安装的路径重新下载。这条路径能工作，但它把三件事绑在了一起，每一件单独看都站不住：
+
+1. **它替换了不需要更新的东西**。按钮的语义是“最新”，不是“重来”：一份已经是指定 Tag 的工具包与一个已经是最新 Release 的二进制，重新下载只会带来一次风险，而不会带来任何新内容。更糟的是，为了这份不需要的下载，正在服务的 MCP 桥与技能目录被停了一次。
+2. **它先删后下**。删掉之后如果下载失败（线路抖动、镜像 502、用户点了取消），磁盘上就只剩一个失败状态，`recoverAfterFailedUpdate` 再把它从“已经删掉的”地方挂回来——它挂得回来的前提只是“其实什么都没删成”，这不是一个可以依赖的性质。
+3. **没有取消**。`provisionTimeoutMs` 是唯一的中止方式，而它把“这个镜像太慢，我想换一条”变成了“等十分钟”。
+
+现在的模型是**一个计划（plan）**：`{ install: { toolkits, server }, update: { toolkits, server } }`，三种入口只是构造不同的计划：
+
+| 入口 | install | update |
+| --- | --- | --- |
+| 激活时的后台准备 | 缺失的（按 `kind` 分别判断） | 无 |
+| 检查更新后替换 | 无 | 检查发现的 `outdated` |
+| 下载最新依赖 | 缺失的 | 检查发现的 `outdated`（都没有则**不发请求**，回 `upToDate`） |
+
+`applyPlan()` 按“工具包 → 挂技能目录 → 服务器 → 挂 MCP 桥”的顺序执行：技能目录的 `--extension-file` 必须先进同一个连接，所以目录要先挂。每个步骤的顺序是固定的：
+
+```
+下载并校验完整副本（*.incoming 解压 / *.download 边写边算 sha256）
+  → beforeReplace()：停掉正在从它运行的那一半
+  → 删旧、就位（Windows 上目标可能还被占用：有界重试）
+```
+
+`beforeReplace` 是这条边界的唯一用途：`installToolkit`/`updateToolkit` 与 `*McpServer` 都只在**完整副本已经就位之后**才回调它，`activate.js` 在这里 `disposeChild`。因此：
+
+- **取消**（`POST /plugin/matlab/cancel`）只是把这次作业的 `AbortController` 拉掉。信号一路传到 `fetch`、看门狗与解压，`finally` 删掉 `*.incoming`/`*.download`，**已安装的版本与正在运行的连接一个都没动**。作业以 `stage: 'cancelled'` 结束、`phase` 回到 `ready`：那是一次选择，不是一次失败。
+- **失败**同理：只有 `jobSwaps > 0`（已经停过某一半）时才需要从磁盘重挂，`remountFromDisk` 承担这件事。
+- 取消与失败都不会让页面误报“已是最新”：`upToDate` 只在检查真的比过、且每一项都相等时返回。
+
+为了“先下载后替换”在 Windows 上真的成立，替换本身要容忍“刚被关掉的进程还没放手”：`lib/fs-replace.js` 对 `EPERM`/`EBUSY`/`EACCES` 做约 2 秒的有界重试，其余错误立即上报。这比“多删一点东西让替换更容易成功”更诚实：占用是暂时的，权限不是。
+
+### 4.19 代理是一种传输，不是第二种加速
+
+中国大陆的慢与“这个网络只能走代理”是两个问题，解法也不能叠加：
+
+- **加速前缀**替换的是**去向**——把 `github.com/…` 变成 `https://gh-proxy.com/https://github.com/…`，包体由镜像取回；
+- **代理**替换的是**连接**——目标仍是 `github.com`，请求经由 `CONNECT` 隧道或 SOCKS5 转出去。
+
+所以 `useProxy` 打开时，`resolveGithubAcceleration` 直接返回 `routes: [null]`（并把 `trafficProxy` 报给状态路由），区域、`githubProxy`、`DSHM_GITHUB_PROXY` 与市场状态全部不参与。页面对应地把“加速前缀 / 下载区域 / 当前线路”换成代理地址与“实际线路”。理由和 §4.10 里“不另建配置中心”一致：**同一个问题只能有一个答案**，否则用户要在两处保持一致，而任何一处失效都会表现成“插件坏了”。
+
+实现上不自带依赖（运行时零依赖是这个插件的底线），`lib/proxy.js` 自己做两个握手：
+
+- **HTTP(S) 代理**：`CONNECT host:port`，需要时带 `Proxy-Authorization: Basic …`；`https://` 代理先对代理本身做 TLS，再在隧道里对目标做第二层 TLS。
+- **SOCKS5**（含 `socks5h://` 与 `socks://` 写法）：问候 → 可选用户名/密码 → `CONNECT`，**目标用域名（`0x03`）而不是本地解析出来的地址**——本地 DNS 往往正是需要绕开的东西。
+
+隧道建好之后，请求本身交给 §4.10 那个 `node:https` 传输：`fetchWithSockets()` 接受一个“为这一跳打开 socket”的回调，重定向因此会自动为新目标重开隧道，而请求头、超时、看门狗、流式响应与摘要校验全部复用同一份代码。凭据只出现在代理握手时，状态路由与日志里只有 `scheme://host:port`。
+
+代价与边界说清楚：代理只支持 `http`/`https`/`socks5` 三种，且不读 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量（那是宿主的决定，插件不替它猜）；系统级代理仍由 DSH 自己的 `fetch` 承载，而本插件只在**用户显式打开开关**时才改用自己这条通道。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
@@ -354,6 +404,8 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 | 首次准备花光预算（`provisionTimeoutMs`） | 后台任务失败，写明各线路原因与未尝试条数 | 启动已经完成，不受影响 |
 | 加速前缀配置非法 | **激活失败**，给出 `https://gh-proxy.com` 这种写法 | 配置错误早失败 |
 | `DSHM_GITHUB_PROXY` 非法 | 告警并忽略该变量，继续解析区域与市场前缀 | 日志一条 warning |
+| 打开代理但地址为空/非法 | **激活失败**（页面保存时也会先拦下），给出 `http://127.0.0.1:8080` 这种写法 | 配置错误早失败 |
+| 代理拒绝隧道或握手失败 | 该次下载失败并写明原因（`the proxy refused the tunnel …`）；不退回直连，因为用户已经声明了出口 | 页面显示检查/下载失败，改地址或关开关 |
 | 设置页写非 volatile 字段 | 400，页面显示 DSH 的报错 | 只有 `.volatile()` 能从页面改 |
 | 写路由误用 `resource` | 框架对非 GET/HEAD 直接 405，保存/检查/安装全部失效 | 1.0.1 起写路由用 `handler`，并用真 HTTP 测试锁住 |
 | 两个窗口同时改配置 | 409，页面重新载入当前值 | revision 冲突 |
@@ -363,6 +415,9 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 | 命名桥无法启动 | 探测/连接失败，报错里带桥的路径与服务端 stderr | 不会假装连上 |
 | 更新时下载中断 | 状态 `failed`，磁盘上的旧副本下次启动仍可使用 | 日志写明原因 |
 | 检查后发现没有更新 | `started: false, upToDate: true` | 页面显示“已是最新” |
+| 下载被取消 | 作业以 `stage: 'cancelled'` 结束，`*.incoming`/`*.download` 删除，已安装的版本与连接不动 | 页面提示“下载已取消，未完成的文件已删除” |
+| 取消时正好在替换 | `beforeReplace` 已跑过（`jobSwaps > 0`），`remountFromDisk` 把磁盘上的版本重新挂回来 | 能力不丢，日志写明重挂 |
+| 替换时目标仍被占用（Windows） | `fs-replace` 对 `EPERM`/`EBUSY` 重试约 2 秒，之后按失败上报 | 失败原因就是系统的原因，不伪装成功 |
 | 探测失败 | 告警；`failOnStartupError` 为真则失败 | `status.probe.error` + stderr |
 | MCP 桥连接失败 | 记录 `phase: "failed"` 与原因；不中断 profile | 错误日志 + 状态路由 |
 | 技能注册服务不存在 | 告警跳过技能，工具照常 | 日志说明 profile 未加载 skills |
@@ -405,6 +460,7 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 9. **设置页与进度对话框的宿主契约**：`test/api.test.js` 覆盖 `state/progress/config/provision/update/dependencies` 六条路由、写路由必须是 `handler`（并用本地 HTTP server 复刻 carrier 的 GET/HEAD 规则做真 POST）、非 volatile 拒绝、503 与 409 冲突、405/415/403、必需技能组无法被排除、遥测默认值，以及**保存后立即读回已保存值**（`state.config` 与滞后 120 ms 的 `state.options` 不一致时以已保存值为准）；`test/activate.test.js` 覆盖组清单投影、`loader/volatile-update` 触发的重挂（含 MATLAB 根与加速线路重解析）、下载进度的百分比、清空依赖（只删插件自己的产物并清空状态）与“先清后下”的下载顺序。真实浏览器里的渲染需要在重启后目视确认（插件代码无法在宿主运行期间重启宿主），这一条注明为“待目视”，不冒充已验证。
 10. **下载校验**（本机实测，2026-11-11）：经 `gh-proxy.com` 下载 v0.16.0 二进制 19,905,376 字节，摘要 `7c70fdc6…d1883ea` 与 GitHub Release API 公布值一致（`verified: true`），下载 URL 被钉在 `releases/download/v0.16.0/…` 而不是跟随 `latest`；单元测试覆盖摘要不符、Release 公布字节数不足、响应 `content-length` 不足、无法读取元数据时降级为“未校验”、以及镜像代为转述摘要五条路径。工具包源码包（3,359,163 字节 / 1433 文件）经同一前缀安装成功，`content-length` 缺失时结构与 CRC 校验仍通过。
 11. **跨 DSH 版本与跨平台**（2026-12-13 实测）：`0.3.0-rc.1`（Linux，MATLAB R2025b）上以 Release 包安装后启动 `web` profile，`/plugin/matlab/status` 返回 `phase: ready`、24 个技能组、工具包 `MATK-2026.11.b`、服务 `matlab-mcp-server v0.16.2`、探测 5 工具 + 2 资源；同一版本在 `0.2.3-alpha.4`（Windows，MATLAB R2023b）上激活并完成真实 MATLAB 调用。未认证请求在两边都是 401（§4.16 第 3 点）。
+12. **代理、取消与“只换有更新的”**（2026-12-13 实测）：经 `http://192.168.6.1:38151` 与 `socks5://192.168.6.1:38152` 各下载一次 v0.17.0 二进制（20,062,048 字节，`verified: true`，SHA-256 与 Release 公布值一致），并经同一代理安装 MATLAB 工具包（1600 个文件）；同一代理下 `releases/latest` 探测与 Release 资产列表都能读到（`source: api`）。`test/proxy.test.js` 用进程内的 CONNECT 代理与 SOCKS5 代理覆盖握手、认证、重定向重开隧道、拒绝隧道与中途 abort；`test/provision.test.js` / `test/release.test.js` 覆盖“取消后 `*.incoming`/`*.download` 被删除且旧版本完好”“`beforeReplace` 只在校验通过后调用”“回调拒绝替换时旧版本存活”；`test/activate.test.js` 覆盖“只替换 outdated 的那一个”“缺什么装什么”“全都最新时 `upToDate` 且不发请求”与取消路由的 202/409；`test/client-page.test.js` 覆盖代理开关隐藏加速配置、地址为空时保存被拦下、以及依赖节里的取消按钮会发到宿主。
 
 ## 9. 已知限制与后续方向
 
@@ -413,10 +469,11 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 - **不管理 MATLAB 安装本身**：`matlab-install-products` 技能可以让 Agent 参与安装，但安装过程仍归 MATLAB。
 - **Simulink 只是顺带支持**：检测到 Simulink 工具包时会加载其技能组与 `tools/tools.json` 扩展；未做针对 Simulink 的专门验证（本机未安装 Simulink）。
 - **加速路线跟随 DSH，不另建配置中心**：插件读 DSH 市场持久化的区域与前缀，也接受 `DSHM_GITHUB_PROXY` 与自己的 `githubProxy`（见 §4.10）。若 DSH 将来改变市场状态的存放位置或字段名，插件会退化为“直连 + 配置前缀可用”，不会因此无法启动；反过来说，插件不会把自己的线路写回市场状态，两边的写入权仍归 DSH。
+- **代理只认显式开关**（§4.19）：`useProxy` 打开时用 `proxyUrl` 指定的 http(s)/socks5 代理；插件**不读** `HTTP_PROXY`/`HTTPS_PROXY`，也不探测系统代理——那是宿主的领域，插件只在用户明确要求时改用自己的通道。三种协议之外的代理（socks4、PAC 脚本）不支持。
 - **首次启动有一段“工具还没出现”的窗口**：获取在后台（本机实测二进制 52 秒、工具包 2.4 秒），期间模型看不到 MATLAB 工具与技能，`status.phase` 为 `provisioning`。这是为了不越过 DSH Desktop 的 60 秒启动上限（§4.7）；想让首次启动等到完成，用 `provisionWaitMs`（但必须 ≤ 60 秒）。若将来 DSH 提供“安装期预置”或“就绪前阻塞但不判失败”的机制，这一段应该交给它。
 - **后台挂载依赖 Cordis 的延迟 `ctx.plugin`**：插件被卸载后后台任务若仍在跑，挂载会以 “inactive context” 失败并被记录为 `status.error`，不会污染进程；成功路径已由 `test/activate.test.js` 的“never holds activation”用例覆盖。
 - **设置页的字段集合等于 volatile 集合**：想从页面改一个字段，就得把它标成 `.volatile()`，代价是该字段的变更不再走“重启插件”的默认语义，而由本插件自己重挂（§4.11）。这是有意的交换：页面要即时生效，就必须自己承担重挂的正确性，而重挂路径有测试覆盖；若将来某个字段需要“重启才生效”的语义，就别把它放进页面。
-- **进度对话框不做取消**：一次下载开始后不能在页面里中途取消；关掉对话框只是隐藏，后台继续（这正是“不阻塞启动”的另一面）。要中止只能退出宿主进程。
+- **进度对话框可以取消**（§4.18）：取消只中止这一次传输，删掉未完成的临时文件，已安装的版本与正在运行的连接都不动；关掉对话框仍然只是隐藏，后台继续。
 - **stdio 路径上多一个桥进程**（§4.13）：只改 initialize，其余透传；如果将来 DSH 的 MCP 客户端支持 `clientInfo.title`，这个桥应当直接删掉。
 - **更新只由用户触发**：没有后台轮询、没有自动更新（§4.12）。想“始终最新”的部署可以自己跑一次 HTTP 调用 `POST /plugin/matlab/dependencies`（`{"action":"download"}`），但插件不会替人决定；清空依赖同理，必须用户确认。
 - **外部安装器不再参与**：`~/.matlab/agentic-toolkits` 与它的 `config.json` 都不再被读取（§4.4），所以安装器里选的 MATLAB 版本偏好不再影响 DSH；多版本共存时请显式设 `matlabRoot`。

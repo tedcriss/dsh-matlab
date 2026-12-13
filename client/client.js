@@ -95,6 +95,11 @@ window.__ModuleLoader__.load({
         downloadBlocked: '本地已是最新；先检查更新，确认有更新后才可下载',
         downloading: '正在下载…',
         downloadBusy: '已有下载在进行，完成后再试',
+        cancelDownload: '取消下载',
+        cancelling: '正在取消…',
+        cancelled: '下载已取消，未完成的文件已删除',
+        progressCancelled: '下载已取消',
+        proxyNote: '代理是传输方式：打开后通过代理直连 GitHub，下载区域与加速前缀不再生效。',
         removeLocal: '清空本地依赖',
         removing: '正在清空…',
         removed: '已清空本地依赖',
@@ -139,6 +144,9 @@ window.__ModuleLoader__.load({
         startupTimeout: '连接预算（ms）',
         downloadTitle: '下载',
         githubProxy: 'GitHub 加速前缀',
+        useProxy: '使用代理',
+        proxyUrl: '代理地址',
+        proxyRequired: '打开代理后必须填写代理地址，例如 http://127.0.0.1:8080 或 socks5://127.0.0.1:1080',
         region: '下载区域',
         regionAuto: '跟随市场',
         regionChina: '中国区',
@@ -217,6 +225,11 @@ window.__ModuleLoader__.load({
         downloadBlocked: 'Everything local is current; run a check first, then download once it reports an update',
         downloading: 'Downloading…',
         downloadBusy: 'A download is already running; try again when it finishes',
+        cancelDownload: 'Cancel download',
+        cancelling: 'Cancelling…',
+        cancelled: 'The download was cancelled and its unfinished file deleted',
+        progressCancelled: 'Download cancelled',
+        proxyNote: 'A proxy is a transport: while it is on, GitHub is reached directly through it and the download region and acceleration prefixes are ignored.',
         removeLocal: 'Delete local dependencies',
         removing: 'Deleting…',
         removed: 'The local dependencies were deleted',
@@ -261,6 +274,9 @@ window.__ModuleLoader__.load({
         startupTimeout: 'Connect budget (ms)',
         downloadTitle: 'Downloads',
         githubProxy: 'GitHub acceleration prefix',
+        useProxy: 'Use a proxy',
+        proxyUrl: 'Proxy address',
+        proxyRequired: 'A proxy address is required while the proxy is on, for example http://127.0.0.1:8080 or socks5://127.0.0.1:1080',
         region: 'Download region',
         regionAuto: 'Follow market',
         regionChina: 'China',
@@ -320,6 +336,7 @@ window.__ModuleLoader__.load({
       toolCallTimeoutMs: '600000',
       startupTimeoutMs: '0',
       githubProxy: 'https://gh-proxy.com',
+      proxyUrl: 'http://127.0.0.1:8080',
       provisionTimeoutMs: '600000',
       provisionWaitMs: '0',
     }
@@ -770,6 +787,8 @@ window.__ModuleLoader__.load({
         toolLoading: config.toolLoading === 'on-demand' ? 'on-demand' : 'eager',
         startupTimeoutMs: config.startupTimeoutMs ?? 0,
         githubProxy: config.githubProxy ?? '',
+        useProxy: config.useProxy === true,
+        proxyUrl: config.proxyUrl ?? '',
         displayMode: config.displayMode,
         sessionMode: config.sessionMode,
         useWorkspaceFolder: config.useWorkspaceFolder === true,
@@ -956,7 +975,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The artifact table, the fetch in flight, and the three actions that read or change it. */
-    function DependenciesSection({ t, view, state, progress, busy, checking, working, note, onCheck, onDownload, onRemove }) {
+    function DependenciesSection({ t, view, state, progress, busy, checking, working, cancelling, note, onCheck, onDownload, onCancel, onRemove }) {
       const updates = state.updates
       const serverInstalled = state.server !== null && state.server !== undefined
       const installedKinds = new Set(state.toolkit.map(toolkit => toolkit.kind))
@@ -1062,7 +1081,15 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'mp-progress' },
           h('div', { className: 'mp-progress-head' },
             h('span', { className: 'mp-progress-stage', role: 'status' }, stage),
-            h('span', { className: 'mp-progress-meta' }, bytes)),
+            h('span', { className: 'mp-progress-meta' }, bytes),
+            // Cancel sits beside the transfer it stops: it is the only control
+            // that acts on the job rather than on an artifact, and the job is
+            // the thing the reader is watching here.
+            h(Button, {
+              variant: 'ghost',
+              onClick: onCancel,
+              disabled: cancelling,
+            }, cancelling ? t('cancelling') : t('cancelDownload'))),
           h('div', { className: 'mp-bar' },
             progress.percent === null
               ? h('div', { className: 'mp-bar-indeterminate' })
@@ -1345,31 +1372,58 @@ window.__ModuleLoader__.load({
     function DownloadSection({ t, view, state, draft, onDraft }) {
       const editable = state.editable
       const routeList = state.github?.routes ?? []
+      // A proxy and the GitHub acceleration settings answer the same question —
+      // how the bytes reach github.com — and they cannot both be in force, so
+      // the switch decides which half of this section is shown.
+      const proxyOn = draft.useProxy === true
       const id = name => `mp-${view}-${name}`
       return h(Section, { title: t('downloadTitle'), view },
-        h(Field, { id: id('github-proxy'), label: t('githubProxy') },
-          h(TextInput, {
-            id: id('github-proxy'),
-            value: draft.githubProxy,
-            disabled: !editable,
-            placeholder: PLACEHOLDERS.githubProxy,
-            onChange: value => onDraft({ ...draft, githubProxy: value }),
-          })),
-        h(GroupField, { id: id('download-region'), label: t('region') },
-          h(Segmented, {
-            id: id('download-region'),
-            label: t('region'),
-            value: draft.downloadRegion,
-            disabled: !editable,
-            onChange: value => onDraft({ ...draft, downloadRegion: value }),
-            options: [
-              { value: 'auto', label: t('regionAuto') },
-              { value: 'china', label: t('regionChina') },
-              { value: 'global', label: t('regionGlobal') },
-            ],
-          })),
-        h(ValueField, { label: t('routes') },
-          routeList.length === 0 ? t('none') : routeList.join(' → ')),
+        h(SwitchField, {
+          id: id('use-proxy'),
+          label: t('useProxy'),
+          checked: proxyOn,
+          disabled: !editable,
+          onChange: value => onDraft({ ...draft, useProxy: value }),
+        }),
+        proxyOn
+          ? h(Field, { id: id('proxy-url'), label: t('proxyUrl') },
+            h(TextInput, {
+              id: id('proxy-url'),
+              value: draft.proxyUrl,
+              disabled: !editable,
+              placeholder: PLACEHOLDERS.proxyUrl,
+              invalid: draft.proxyUrl.trim() === '',
+              onChange: value => onDraft({ ...draft, proxyUrl: value }),
+            }))
+          : h(React.Fragment, null,
+            h(Field, { id: id('github-proxy'), label: t('githubProxy') },
+              h(TextInput, {
+                id: id('github-proxy'),
+                value: draft.githubProxy,
+                disabled: !editable,
+                placeholder: PLACEHOLDERS.githubProxy,
+                onChange: value => onDraft({ ...draft, githubProxy: value }),
+              })),
+            h(GroupField, { id: id('download-region'), label: t('region') },
+              h(Segmented, {
+                id: id('download-region'),
+                label: t('region'),
+                value: draft.downloadRegion,
+                disabled: !editable,
+                onChange: value => onDraft({ ...draft, downloadRegion: value }),
+                options: [
+                  { value: 'auto', label: t('regionAuto') },
+                  { value: 'china', label: t('regionChina') },
+                  { value: 'global', label: t('regionGlobal') },
+                ],
+              }))),
+        // What the Host is actually using right now: the resolved proxy when the
+        // switch is on, the measured route chain otherwise.
+        proxyOn
+          ? h(ValueField, { label: t('routes') }, state.github?.trafficProxy ?? t('none'))
+          : h(ValueField, { label: t('routes') },
+            routeList.length === 0 ? t('none') : routeList.join(' → ')),
+        proxyOn ? h('p', { className: 'mp-note' }, t('proxyNote')) : null,
         h(Field, { id: id('provision-timeout'), label: t('timeout') },
           h(TextInput, {
             id: id('provision-timeout'),
@@ -1565,6 +1619,9 @@ window.__ModuleLoader__.load({
       // `download` / `remove` are long enough to need their own labels; `null`
       // means no dependency action is in flight.
       const [working, setWorking] = useState(null)
+      // A cancel is a request that the job stops; until the Host reports it
+      // stopped, the button says so and stays disabled.
+      const [cancelling, setCancelling] = useState(false)
       const [confirmRemove, setConfirmRemove] = useState(false)
       const [confirmError, setConfirmError] = useState(null)
       // Feedback for a dependency action; it stays inside the dependency
@@ -1629,6 +1686,13 @@ window.__ModuleLoader__.load({
 
       const save = useCallback(async () => {
         if (draft === null || state === null) return
+        // The switch promises a proxy, so saving it without an address would
+        // store a setting that cannot work. The Host refuses the same case; this
+        // is the version of that refusal the user sees at the click.
+        if (draft.useProxy === true && draft.proxyUrl.trim() === '') {
+          setMessage({ tone: 'error', text: t('proxyRequired') })
+          return
+        }
         const numeric = numericPatch(draft)
         if (numeric === null) {
           setMessage({ tone: 'error', text: t('invalidNumber') })
@@ -1696,11 +1760,32 @@ window.__ModuleLoader__.load({
         try {
           const outcome = await postJson('/plugin/matlab/dependencies', { action: 'download' })
           await load(false)
-          if (outcome.started !== true) setDependencyNote({ tone: 'warn', text: t('downloadBusy') })
+          if (outcome.started !== true) {
+            // "Already current" and "a job is running" are different answers,
+            // and the second one is not the user's mistake.
+            setDependencyNote(outcome.upToDate === true
+              ? { tone: 'success', text: t('upToDate') }
+              : { tone: 'warn', text: t('downloadBusy') })
+          }
         } catch (cause) {
           setDependencyNote({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) })
         } finally {
           setWorking(null)
+        }
+      }, [load, t])
+
+      const cancelDownload = useCallback(async () => {
+        setCancelling(true)
+        try {
+          await postJson('/plugin/matlab/cancel', {})
+          setDependencyNote({ tone: 'success', text: t('cancelled') })
+        } catch (cause) {
+          // Nothing to cancel is a refusal, and its reason is worth showing:
+          // the job may have finished a moment before the click.
+          setDependencyNote({ tone: 'warn', text: cause instanceof Error ? cause.message : String(cause) })
+        } finally {
+          setCancelling(false)
+          await load(false)
         }
       }, [load, t])
 
@@ -1772,9 +1857,11 @@ window.__ModuleLoader__.load({
         busy,
         checking,
         working,
+        cancelling,
         note: dependencyNote,
         onCheck: () => { void check() },
         onDownload: () => { void download() },
+        onCancel: () => { void cancelDownload() },
         onRemove: () => {
           setConfirmError(null)
           setConfirmRemove(true)
@@ -1866,6 +1953,7 @@ window.__ModuleLoader__.load({
     function ProgressOverlay({ t }) {
       const [progress, setProgress] = useState(null)
       const [hidden, setHidden] = useState(false)
+      const [stopping, setStopping] = useState(false)
       // The toast reappears when a run starts or fails, not on every poll: a
       // reader who sent a fetch to the background keeps it there.
       const last = useRef({ run: null, stage: null })
@@ -1907,22 +1995,27 @@ window.__ModuleLoader__.load({
       const active = progress.active === true
       const failed = progress.stage === 'failed'
       const finished = progress.stage === 'done'
-      if (!active && !failed && !finished) return null
+      const cancelled = progress.stage === 'cancelled'
+      if (!active && !failed && !finished && !cancelled) return null
 
       const title = finished
         ? t('progressDone')
         : failed
           ? t('progressFailed')
-          : progress.kind === 'update'
-            ? t('updateKindTitle')
-            : t('progressTitle')
+          : cancelled
+            ? t('progressCancelled')
+            : progress.kind === 'update'
+              ? t('updateKindTitle')
+              : t('progressTitle')
       const line = finished
         ? t('progressDone')
         : failed
           ? t('progressFailed')
-          : progress.stage === 'toolkit'
-            ? progress.toolkit === 'simulink' ? t('progressToolkitSimulink') : t('progressToolkitMatlab')
-            : t('progressDownload')
+          : cancelled
+            ? t('cancelled')
+            : progress.stage === 'toolkit'
+              ? progress.toolkit === 'simulink' ? t('progressToolkitSimulink') : t('progressToolkitMatlab')
+              : t('progressDownload')
 
       const meta = progress.stage === 'download' && progress.totalBytes !== null
         ? `${t('progressBytes')} ${formatBytes(progress.bytes)} / ${formatBytes(progress.totalBytes)}`
@@ -1945,6 +2038,18 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const stop = async () => {
+        setStopping(true)
+        try {
+          await postJson('/plugin/matlab/cancel', {})
+        } catch {
+          // A job that already finished is not a failure of this click; the
+          // next poll reports whatever the Host is doing.
+        } finally {
+          setStopping(false)
+        }
+      }
+
       return h('div', { className: 'mp-toast' },
         h(Styles),
         h('div', { className: 'mp-toast-head' },
@@ -1963,9 +2068,12 @@ window.__ModuleLoader__.load({
           h('span', null, meta),
           progress.route === null ? null : h('span', null, `${t('progressRoute')} ${progress.route}`)),
         failed ? h('p', { className: 'mp-error' }, progress.error ?? t('none')) : null,
-        failed || finished
+        active || failed || finished || cancelled
           ? h('div', { className: 'mp-toast-actions' },
-            h(Button, { variant: 'outline', onClick: () => { void retry() } }, t('progressRetry')),
+            active
+              ? h(Button, { variant: 'outline', onClick: () => { void stop() }, disabled: stopping },
+                stopping ? t('cancelling') : t('cancelDownload'))
+              : h(Button, { variant: 'outline', onClick: () => { void retry() } }, t('progressRetry')),
             h(Button, { variant: 'ghost', onClick: () => setHidden(true) }, t('progressHide')))
           : null)
     }

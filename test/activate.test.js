@@ -619,6 +619,8 @@ test('provisions over the configured GitHub acceleration and reports the route',
     proxy: 'https://gh-proxy.com',
     proxySource: 'config',
     routes: ['gh-proxy.com', 'direct'],
+    // No traffic proxy: the chain above is how the bytes travel.
+    trafficProxy: null,
   })
   assert.equal(status.server.downloaded, true)
   assert.equal(status.server.route, 'gh-proxy.com')
@@ -1300,7 +1302,7 @@ test('the remove action deletes only the plugin-managed artifacts and clears the
   assert.equal(view.updates, null)
 })
 
-test('the download action cleans the old artifacts before fetching the newest ones', async t => {
+test('the download action replaces only the artifact that is actually outdated', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   process.env.DSH_HOME = join(dir, 'dsh-home')
@@ -1308,28 +1310,41 @@ test('the download action cleans the old artifacts before fetching the newest on
   isolatedGithubEnv(t)
   const dataRoot = join(dir, 'dsh-home', 'matlab')
   await mkdir(join(dataRoot, 'bin'), { recursive: true })
-  const oldBinary = await makeBinary(join(dataRoot, 'bin'))
-  const oldToolkit = await makeToolkit(join(dataRoot, 'toolkits'))
+  const installedBinary = await makeBinary(join(dataRoot, 'bin'))
+  const installedToolkit = await makeToolkit(join(dataRoot, 'toolkits'))
+  // Both catalogs are present at their published tags, so the only thing behind
+  // is the server binary.
+  await makeSimulinkToolkit(join(dataRoot, 'toolkits'))
   const webServer = recordingWebServer()
   const { ctx } = fakeContext({ skills: {}, webServer })
   const calls = []
-  let requested
+  let requestedUpdate
 
-  await activate(ctx, baseConfig({ mcpServerPath: oldBinary }), {
-    ...seams(oldBinary),
-    readToolkitRelease: async () => ({ tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z' }),
-    installToolkit: async () => {
-      calls.push('install-toolkit')
-      // The promised behaviour: the old copy is gone before the first fetch starts.
-      if (calls.length === 1) assert.equal(await exists(oldToolkit), false, 'the old toolkit must be removed first')
-      const root = await makeToolkit(join(dataRoot, 'toolkits'), ['core'])
-      return { root, tag: 'MATK-2026.11.a', route: 'https://gh-proxy.com' }
+  await activate(ctx, baseConfig({ mcpServerPath: installedBinary }), {
+    ...seams(installedBinary),
+    readToolkitRelease: async root => ({
+      tag: root.endsWith('simulink-agentic-toolkit') ? 'SATK-2026.12.b' : 'MATK-2026.11.a',
+      installedAt: '2026-11-05T23:18:23.000Z',
+    }),
+    serverVersion: async () => 'github.com/matlab/matlab-mcp-server v0.16.0',
+    latestServerRelease: async () => ({ tag: 'v0.17.0', version: 'v0.17.0', route: null }),
+    latestToolkitRelease: async kind => ({ tag: kind === 'matlab' ? 'MATK-2026.11.a' : 'SATK-2026.12.b', route: null }),
+    installToolkit: async options => {
+      calls.push(`install-${options.kind}`)
+      return { root: installedToolkit, tag: 'MATK-2026.11.a', route: null }
     },
-    ensureMcpServer: async options => {
-      calls.push('ensure-server')
-      requested = options
-      assert.equal(await exists(oldBinary), false, 'the old binary must be removed first')
-      return { path: oldBinary, source: 'download', downloaded: true, route: 'https://gh-proxy.com' }
+    updateToolkit: async options => {
+      calls.push(`update-${options.kind}`)
+      return { root: installedToolkit, tag: 'MATK-2026.11.a', route: null }
+    },
+    updateMcpServer: async options => {
+      calls.push('update-server')
+      requestedUpdate = options
+      // The promise the button makes: the new bytes are already verified beside
+      // the old file, and the old file is still there when the swap is offered.
+      assert.equal(await exists(installedBinary), true, 'the installed binary must survive its own download')
+      assert.equal(typeof options.beforeReplace, 'function', 'the swap must wait for the caller to close the old server')
+      return { path: installedBinary, source: 'download', downloaded: true, route: null }
     },
   })
 
@@ -1342,11 +1357,187 @@ test('the download action cleans the old artifacts before fetching the newest on
     await new Promise(resolve => setTimeout(resolve, 50))
     view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
   }
-  assert.deepEqual(calls, ['install-toolkit', 'install-toolkit', 'ensure-server'])
-  assert.equal(requested.autoProvision, true, 'the explicit download must work even with autoProvision off')
+  // The current toolkit is neither downloaded nor replaced; the outdated
+  // server is the only artifact the button touches.
+  assert.deepEqual(calls, ['update-server'])
+  assert.equal(requestedUpdate.provisionTimeoutMs, 300_000)
+  assert.equal(requestedUpdate.signal.aborted, false)
   assert.equal(view.phase, 'ready')
   assert.equal(view.toolkitReleases[0].tag, 'MATK-2026.11.a')
-  assert.equal(view.server.downloaded, true)
+  assert.equal(view.updates.server.current, 'v0.17.0')
+  assert.equal(view.updates.server.outdated, false)
+  assert.equal(view.updates.toolkits.matlab.outdated, false)
+})
+
+test('the download action installs what is missing and leaves the current copy alone', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const dataRoot = join(dir, 'dsh-home', 'matlab')
+  await mkdir(join(dataRoot, 'bin'), { recursive: true })
+  const binary = await makeBinary(join(dataRoot, 'bin'))
+  const matlabToolkit = await makeToolkit(join(dataRoot, 'toolkits'))
+  const webServer = recordingWebServer()
+  const { ctx } = fakeContext({ skills: {}, webServer })
+  const calls = []
+
+  await activate(ctx, baseConfig({
+    mcpServerPath: binary,
+    // The missing toolkit is a dependency of the plugin, not of activation:
+    // pressing the button is what fetches it here.
+    autoProvision: false,
+  }), {
+    ...seams(binary),
+    readToolkitRelease: async () => ({ tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z' }),
+    serverVersion: async () => 'github.com/matlab/matlab-mcp-server v0.17.0',
+    latestServerRelease: async () => ({ tag: 'v0.17.0', version: 'v0.17.0', route: null }),
+    latestToolkitRelease: async kind => ({
+      tag: kind === 'matlab' ? 'MATK-2026.11.a' : 'SATK-2026.12.b',
+      route: null,
+    }),
+    installToolkit: async options => {
+      calls.push(`install-${options.kind}`)
+      const root = await makeSimulinkToolkit(join(dataRoot, 'toolkits'))
+      return { root, tag: 'SATK-2026.12.b', route: null }
+    },
+    updateToolkit: async options => {
+      calls.push(`update-${options.kind}`)
+      return { root: matlabToolkit, tag: 'MATK-2026.11.a', route: null }
+    },
+    updateMcpServer: async () => {
+      calls.push('update-server')
+      return { path: binary, source: 'download', downloaded: true, route: null }
+    },
+  })
+
+  const route = path => webServer.registered.find(entry => entry.path === path)
+  const accepted = await postJson(route(API_PATHS.dependencies), { action: 'download' })
+  assert.equal(accepted.status, 202)
+
+  let view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  for (let attempt = 0; attempt < 60 && view.phase !== 'ready'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+    view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  }
+  assert.deepEqual(calls, ['install-simulink'])
+  assert.deepEqual(view.toolkitReleases.map(release => release.kind), ['matlab', 'simulink'])
+})
+
+test('the download action reports nothing to do when every dependency is current', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const dataRoot = join(dir, 'dsh-home', 'matlab')
+  await mkdir(join(dataRoot, 'bin'), { recursive: true })
+  const binary = await makeBinary(join(dataRoot, 'bin'))
+  // Every dependency is installed at its published tag: the button has nothing
+  // to do, and must say so instead of downloading 20 MB again.
+  await makeToolkit(join(dataRoot, 'toolkits'))
+  await makeSimulinkToolkit(join(dataRoot, 'toolkits'))
+  const webServer = recordingWebServer()
+  const { ctx } = fakeContext({ skills: {}, webServer })
+  const calls = []
+
+  await activate(ctx, baseConfig({ mcpServerPath: binary }), {
+    ...seams(binary),
+    readToolkitRelease: async root => ({
+      tag: root.endsWith('simulink-agentic-toolkit') ? 'SATK-2026.12.b' : 'MATK-2026.11.a',
+    }),
+    serverVersion: async () => 'github.com/matlab/matlab-mcp-server v0.17.0',
+    latestServerRelease: async () => ({ tag: 'v0.17.0', version: 'v0.17.0', route: null }),
+    latestToolkitRelease: async kind => ({
+      tag: kind === 'matlab' ? 'MATK-2026.11.a' : 'SATK-2026.12.b',
+      route: null,
+    }),
+    installToolkit: async options => {
+      calls.push(`install-${options.kind}`)
+      return undefined
+    },
+    updateToolkit: async options => {
+      calls.push(`update-${options.kind}`)
+      return undefined
+    },
+    updateMcpServer: async () => {
+      calls.push('update-server')
+      return undefined
+    },
+  })
+
+  const route = path => webServer.registered.find(entry => entry.path === path)
+  const outcome = await postJson(route(API_PATHS.dependencies), { action: 'download' })
+  assert.equal(outcome.status, 200)
+  assert.equal(outcome.json.started, false)
+  assert.equal(outcome.json.upToDate, true)
+  assert.deepEqual(calls, [], 'a current install must not be downloaded again')
+})
+
+test('the cancel route stops the running download and leaves no partial copy', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const dataRoot = join(dir, 'dsh-home', 'matlab')
+  await mkdir(join(dataRoot, 'bin'), { recursive: true })
+  const binary = await makeBinary(join(dataRoot, 'bin'))
+  const webServer = recordingWebServer()
+  const { ctx } = fakeContext({ skills: {}, webServer })
+  let partial
+
+  await activate(ctx, baseConfig({ mcpServerPath: binary, autoProvision: false }), {
+    ...seams(binary),
+    serverVersion: async () => 'github.com/matlab/matlab-mcp-server v0.16.0',
+    latestServerRelease: async () => ({ tag: 'v0.17.0', version: 'v0.17.0', route: null }),
+    latestToolkitRelease: async kind => ({ tag: kind === 'matlab' ? 'MATK-2026.11.a' : 'SATK-2026.12.b', route: null }),
+    readToolkitRelease: async () => ({ tag: 'MATK-2026.11.a' }),
+    installToolkit: async options => {
+      // A download that only ever ends when the job's signal fires: exactly the
+      // state the reader wants to interrupt.
+      partial = options.kind
+      await new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
+      })
+      return undefined
+    },
+    updateToolkit: async () => undefined,
+    updateMcpServer: async () => undefined,
+  })
+
+  const route = path => webServer.registered.find(entry => entry.path === path)
+  const started = await postJson(route(API_PATHS.dependencies), { action: 'download' })
+  assert.equal(started.status, 202)
+
+  // Let the job reach the download before the cancel, so this is a real
+  // interruption rather than a refusal.
+  let view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  for (let attempt = 0; attempt < 40 && partial === undefined; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(partial, 'matlab', 'the job must reach the toolkit download')
+
+  const cancelled = await postJson(route(API_PATHS.cancel), {})
+  assert.equal(cancelled.status, 202)
+  assert.equal(cancelled.json.cancelled, true)
+
+  for (let attempt = 0; attempt < 60 && view.progress.stage !== 'cancelled'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  }
+  assert.equal(view.progress.stage, 'cancelled')
+  assert.equal(view.progress.active, false)
+  assert.equal(view.progress.error, null)
+  // A cancelled job is not a failure: the profile keeps what it had.
+  assert.equal(view.phase, 'ready')
+  assert.equal(view.error, null)
+  assert.equal(await exists(binary), true, 'the installed binary must survive the cancel')
+
+  const again = await postJson(route(API_PATHS.cancel), {})
+  assert.equal(again.status, 409, 'nothing is running any more')
+  assert.equal(again.json.cancelled, false)
 })
 
 test('the download action leaves a toolkit the user supplied in place', async t => {

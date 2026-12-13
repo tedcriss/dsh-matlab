@@ -149,8 +149,10 @@ pnpm add file:/path/to/dsh-matlab
 | `toolLoading` | `eager` | MCP 工具如何进入工具表：`eager` 全部注册（默认）；`on-demand` 只在提示词里列出工具名，模型用 `mcp__matlab__load_tools` 按需加载 |
 | `startupTimeoutMs` | `0` | 一次连接尝试（含工具发现）的预算；`0` 表示不设整体超时——`initializeMatlabOnStartup` 打开时首次拉起 MATLAB 可能很久 |
 | `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
-| `githubProxy` | 空（沿用 DSH） | GitHub 加速前缀，例如 `https://gh-proxy.com`；留空则沿用 DSH 已配置的加速（`DSHM_GITHUB_PROXY`，或 DSH 市场“GitHub 加速”里的自定义前缀） |
-| `downloadRegion` | `auto` | `auto` 跟随 DSH 市场选定的区域；`china` 强制中国区线路；`global` 直连。见下文“首次下载” |
+| `githubProxy` | 空（沿用 DSH） | GitHub 加速前缀，例如 `https://gh-proxy.com`；留空则沿用 DSH 已配置的加速（`DSHM_GITHUB_PROXY`，或 DSH 市场“GitHub 加速”里的自定义前缀）。`useProxy` 打开时不生效（加速前缀与代理是两种传输，不能叠加） |
+| `useProxy` | `false` | 打开后改用代理检查更新与下载依赖：GitHub 直连（由代理转发），下载区域与加速前缀不再生效；设置页会隐藏加速配置 |
+| `proxyUrl` | 空 | 代理地址，`http://主机:端口`、`https://主机:端口` 或 `socks5://主机:端口`，可带 `用户名:密码@`。`useProxy` 打开时**必填**，留空或格式不对会直接激活失败 |
+| `downloadRegion` | `auto` | `auto` 跟随 DSH 市场选定的区域；`china` 强制中国区线路；`global` 直连。见下文“首次下载”。`useProxy` 打开时不生效 |
 | `provisionTimeoutMs` | `600000` | 单次首次准备（下载二进制或安装工具包）的总预算；它只约束后台任务，不占用启动。Simulink 工具包源码包约 21 MB，慢线路需要这个余量 |
 | `provisionWaitMs` | `0` | 激活最多等首次准备多久（毫秒）。`0` 表示完全不阻塞启动，准备完成后自动挂载 |
 | `agentName` | `DeepSeek` | MATLAB 命令窗口里显示的 Agent 名（单行、≤ 80 字符） |
@@ -167,9 +169,9 @@ pnpm add file:/path/to/dsh-matlab
 
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
-- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待）。空输入框里的路径示例按 **Host 平台**（Windows / macOS / Linux）显示，不按浏览器的平台。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
+- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖，下载进行中还会出现“取消下载”）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（“使用代理”开关与代理地址（打开时显示，加速前缀与下载区域随之隐藏）、预算、启动等待）。空输入框里的路径示例按 **Host 平台**（Windows / macOS / Linux）显示，不按浏览器的平台。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
 - **发送框左下角的 MATLAB 菜单**：在“完全权限”右侧，两项分别是“重置 MCP 连接”和“插件详情”。重置会关闭当前 MCP 连接（`new` 模式下由 server 的 watchdog 停掉它启动的 MATLAB），并重新挂载一个新的连接；`auto`/`existing` 模式下连到的是你自己的共享 MATLAB，插件不会、也不应该把它杀掉。下一次 MATLAB 工具调用会按现有设置重新连接/启动 MATLAB。菜单里的“插件详情”直接打开本插件的详情页。
-- **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；可以关掉（后台继续），失败可重试。它只是提示，不挡住应用。
+- **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；**下载进行中可以取消**（见下节），也可以关掉对话框（后台继续），失败可重试。它只是提示，不挡住应用。
 
 设置保存后**立即生效**：页面通过 DSH 的 `settings` 服务写入 profile 补丁，DSH 把 volatile 变更提交给运行中的插件，插件收到 `loader/volatile-update` 后重新挂载受影响的部分（技能目录、MCP 桥）。直接在 `cordis.patch.yml` 里改这些字段效果相同。
 
@@ -181,15 +183,16 @@ pnpm add file:/path/to/dsh-matlab
 
 DSH 在插件第一次被加载之前不会运行它的任何代码，所以“安装完成钩子”在这个框架里不存在：`pnpm add` 只是把包装进 profile，进程里还没有这个插件可以监听事件。最早能检查依赖的时机是**首次激活**——安装后的第一次启动；那一刻插件已经在后台开始获取并弹出进度对话框，启动本身不被阻塞。
 
-### 依赖：检查、下载、清空
+### 依赖：检查、下载（只换有更新的）、取消、清空
 
 设置页里只有一张“依赖”卡片（原来的“更新依赖”和“维护”已合并）。它是一张三列表：**模块 / 本地 Tag / 最新 Tag**，模块一列有三行——MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit。本地列在**进入页面时就有**——MCP Server 用 `--version` 里的 Tag，每个工具包用各自安装目录里 `.dsh-matlab-release.json` 记录的 Release Tag（只显示 Tag 本身，不带仓库前缀）；缺失写“未安装”，无法判断写“未知”。最新列在检查之前写“未检查”，检查之后**无论与本地是否相同都给出官方最新 Tag**。
 
-三个按钮：
+三个按钮，外加下载过程中出现的一个：
 
-1. **检查更新**（只读几次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。MATLAB MCP Server 的版本还可以由 jsDelivr 的包索引回答——它不依赖 GitHub API，是 `api.github.com` 与发布页都不可达时的最后一条元数据退路。每次探测都走最先可用的加速线路。
-2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后先停掉正在运行的 MCP 桥与技能目录（Windows 不允许替换正在运行的 exe，技能监视器也不该看着目录被重写），**清空**插件自己的那三份产物，再重新下载并挂载最新 Release；进度对话框照常显示，并按工具包分别提示正在下载哪一个。工具包先解压到 `*.incoming`，完整解压成功才就位，二进制是“临时文件 + 原子改名”，且**下载过程中边写边算 SHA-256，与 GitHub 公布的 Release 资产摘要不一致就拒绝安装**（见下文“下载的文件经过校验”）。
-3. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后 MATLAB 工具与技能不可用，需要重新下载。
+1. **检查更新**（只读几次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。MATLAB MCP Server 的版本还可以由 jsDelivr 的包索引回答——它不依赖 GitHub API，是 `api.github.com` 与发布页都不可达时的最后一条元数据退路。每次探测都走最先可用的加速线路；打开代理时，探测与下载走同一条代理。
+2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后它**先做一次检查，再只动真正需要动的产物**：缺失的安装，Tag 不同的替换，**已经是最新的既不下也不再重写**（不重启那一半连接）。全程“**先下载，后替换**”：工具包先解压到 `*.incoming`、二进制先写成 `*.download` 并边写边算 SHA-256 与 GitHub 公布的 Release 资产摘要核对，**只有完整且校验通过之后**才停掉正在运行的 MCP 桥 / 技能目录，然后删旧、就位。所以下载失败或取消时，磁盘上的旧版本原封不动，连接也还在。全部都已是最新时按钮不会发请求，页面直接提示“已是最新”。
+3. **取消下载**（只在下载进行中出现，依赖节与右下角进度对话框各有一个）：中止当前这次传输，**删除未下载完成的临时文件**（`*.incoming` 与 `*.download`），不替换、不删除任何已安装的版本；状态回到 `ready`，已挂载的 MATLAB 工具与技能不受影响。取消是“这次不装了”，不是失败：下次点下载仍然从检查开始。
+4. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后 MATLAB 工具与技能不可用，需要重新下载。
 
 工具包的版本就是它自己的 Release Tag（MATLAB 是 `MATK-…`，Simulink 是 `SATK-…`），记录在各自安装目录里的 `.dsh-matlab-release.json`，所以“有更新”是 Tag 不相等，而不是“远端 HEAD 变了”。用 `toolkitRoots` 指向的工具包不会被比较、也不会被替换或删除：那是用户的目录，不是插件的安装。MCP Server 是 semver 比较（`v0.16.0 < v0.17.0`），不会因为镜像晚同步而“降级”。
 
@@ -251,6 +254,23 @@ matlab-agentic: installed …\.dsh\matlab\bin\matlab-mcp-server.exe (19905376 by
 预算是硬边界：单次首次准备默认 600 秒，每条线路另有“无数据 30 秒即放弃”的看门狗；解压本身就发生在同一次预算里。默认 600 秒是为了 Simulink 工具包约 21 MB 的源码包——在中国大陆的公共镜像上它常以 80–120 kB/s 传输，300 秒刚好在最后几 MB 处耗尽；600 秒让一条慢但持续有数据的线路跑完，而真正停住的线路仍会在 30 秒后被换掉。后台任务仍然是有界的，不会把启动拖成“打不开”。
 
 前缀只接受 `https://`、不含凭据与查询串——下载的是随后要执行的程序，明文或可改写的线路等于允许中间人替换它。环境变量里的值不合法时只在日志告警并忽略（那是运维的设置，不是本插件的配置）；`githubProxy` 配置不合法会直接激活失败，并给出可用的写法。前缀只影响“从哪里搬字节”，不决定“字节是否可信”：可信性由下一节的摘要校验兜底。
+
+### 用代理下载（http(s) / socks5）
+
+有些网络到 github.com 只有一条路：本机或路由器上的代理。这时打开 **设置 → MATLAB → 下载 → 使用代理**，填一个地址：
+
+```yaml
+- id: matlab-agentic
+  config:
+    useProxy: true
+    proxyUrl: socks5://192.168.6.1:38152     # 也可以是 http://192.168.6.1:38151 或 https://…
+```
+
+- **代理是一种传输，不是又一层加速**：目标主机仍然是 `github.com`，请求通过代理的 `CONNECT` 隧道（http/https 代理）或 SOCKS5 握手（域名交给代理解析）送出去。因此打开代理后**不叠加** DSH 的加速前缀与下载区域——设置页会把“GitHub 加速前缀 / 下载区域 / 当前线路”换成代理地址与“实际线路”，状态路由也会写成 `routes: ["direct"]`、`trafficProxy: "…"`。两者同时配置时以代理为准，不会出现“前缀套代理”的二跳。
+- **检查和下载走同一条代理**：版本探测（`api.github.com`、发布页、jsDelivr）与包体都使用同一个 `fetch`，所以一个只能通过代理上网的环境里，“检查更新”也有答案，而不只是下载能跑。
+- **开关与地址是一个决定**：打开开关却不填地址、或地址不是 `http(s)://主机[:端口]` / `socks5://主机[:端口]`（可带 `用户名:密码@`），保存时页面就拦下；直接写进 `cordis.patch.yml` 时则是激活失败并给出可用写法——配置错误早失败，不留下“看起来配了、其实没生效”的状态。关闭开关时地址照旧保留但**不生效**，方便切回来。
+- **凭据不外泄**：状态路由与日志里只有 `scheme://host:port`，`用户名:密码@` 不会出现。
+- 代理只改变“怎么连”，不改变“装的是什么”：摘要校验、字节数校验、gzip/tar 结构校验全部照旧（实测：v0.17.0 的 20,062,048 字节二进制经 `http://` 与 `socks5://` 两种代理各下载一次，`verified: true`；MATLAB 工具包 1600 个文件同样经代理安装成功）。
 
 ### 下载的文件经过校验
 
@@ -518,13 +538,15 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
 - 客户端是**手写的 ESM 模块**（`client/client.js`，调 `window.__ModuleLoader__.load`），没有打包步骤：`dsh.client` 只声明平台与激活顺序，React 由页面模块表提供，样式只用 `--dsw-alias-*` 主题变量；`manifest` 见 `package.json` 的 `dsh.client`；
 - 目录说明：
   - `lib/activate.js` — 绑定逻辑（发现 → 探测 → 挂载两个传输层；后台准备与按设置重挂）
-  - `lib/api.js` — 设置页与进度对话框用的 JSON 路由（`/plugin/matlab/{state,progress,config,provision,update,dependencies,reset}`）
+  - `lib/api.js` — 设置页与进度对话框用的 JSON 路由（`/plugin/matlab/{state,progress,config,provision,update,dependencies,cancel,reset}`）
   - `client/client.js` — 设置页（`settings.section`）与进度对话框（`shell.overlay`）
   - `lib/toolkit.js` + `lib/yaml-mini.js` — 读 MathWorks `manifest.yaml`（技能组、`mcp-server-extensions`）
   - `lib/matlab-root.js` / `lib/mcp-binary.js` / `lib/release.js` — 发现与获取
   - `lib/integrity.js` — 下载校验：Release 资产的 SHA-256、声明字节数与响应长度
-  - `lib/github.js` — 沿用 DSH 的 GitHub 加速（区域、多个前缀、1 字节 Range GET 实测选路、回退链，以及 profile 市场状态的读取）
-  - `lib/http.js` — 加速线路的 `node:https` 传输：全局 `fetch` 在部分公共前缀上会停在响应头之前，这里提供同一 `Response` 契约的流式实现
+  - `lib/github.js` — 沿用 DSH 的 GitHub 加速（区域、多个前缀、1 字节 Range GET 实测选路、回退链，以及 profile 市场状态的读取）；打开代理时退化为单一直连线路
+  - `lib/proxy.js` — 用户指定的传输代理：HTTP(S) `CONNECT` 与 SOCKS5 握手，交给 `http.js` 的同一套请求/重定向/流式响应处理
+  - `lib/http.js` — 加速线路与代理共用的 `node:https` 传输：全局 `fetch` 在部分公共前缀上会停在响应头之前，这里提供同一 `Response` 契约的流式实现，并接受一个已经连好的 socket
+  - `lib/fs-replace.js` — 替换已安装文件/目录时对“目标仍被占用”（Windows 上常见）做有界重试
   - `lib/args.js` — 把设置翻译成 MATLAB MCP Server 官方参数（含 `existing` 模式的互斥规则）
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）

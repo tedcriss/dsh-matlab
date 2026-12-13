@@ -104,6 +104,38 @@ test('accepts several GitHub prefixes and keeps them in order', () => {
   assert.deepEqual(options.githubProxies, ['https://gh-proxy.com', 'https://ghfast.top'])
 })
 
+test('turns the proxy switch into a parsed transport, and only while it is on', () => {
+  const off = resolveOptions(baseConfig({ proxyUrl: 'http://127.0.0.1:8080' }))
+  assert.equal(off.useProxy, false)
+  assert.equal(off.proxy, undefined, 'an address in the form is not a decision to use it')
+  assert.equal(off.proxyUrl, 'http://127.0.0.1:8080', 'the stored address stays readable for the page')
+
+  const on = resolveOptions(baseConfig({ useProxy: true, proxyUrl: ' socks5://127.0.0.1:1080 ' }))
+  assert.equal(on.useProxy, true)
+  assert.deepEqual(on.proxy, { protocol: 'socks5:', host: '127.0.0.1', port: 1080 })
+  assert.equal(on.proxyUrl, 'socks5://127.0.0.1:1080')
+})
+
+test('refuses a proxy switch that names no usable address', () => {
+  // The switch and the address are one decision: saving half of it would leave
+  // a setting that cannot download anything.
+  assert.throws(
+    () => resolveOptions(baseConfig({ useProxy: true })),
+    /proxyUrl must be set when useProxy is on/u,
+  )
+  assert.throws(
+    () => resolveOptions(baseConfig({ useProxy: true, proxyUrl: '   ' })),
+    /proxyUrl must be set when useProxy is on/u,
+  )
+  for (const broken of ['127.0.0.1:8080', 'socks4://h:1080', 'http://h:1/path', 'not a url']) {
+    assert.throws(
+      () => resolveOptions(baseConfig({ useProxy: true, proxyUrl: broken })),
+      /proxyUrl must be an http:\/\/, https:\/\/ or socks5:\/\/ address/u,
+      `accepted ${broken}`,
+    )
+  }
+})
+
 test('names the agent MATLAB displays, and rejects a name that could break the greeting', () => {
   assert.equal(resolveOptions(baseConfig()).agentName, 'DeepSeek')
   assert.equal(resolveOptions(baseConfig({ agentName: '  DeepSeek Harness  ' })).agentName, 'DeepSeek Harness')

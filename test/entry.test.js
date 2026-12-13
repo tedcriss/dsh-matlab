@@ -106,6 +106,7 @@ test('declares the documented configuration fields', () => {
     'probeTimeoutMs',
     'provisionTimeoutMs',
     'provisionWaitMs',
+    'proxyUrl',
     'serverName',
     'sessionMode',
     'skillGroups',
@@ -114,6 +115,7 @@ test('declares the documented configuration fields', () => {
     'toolCallTimeoutMs',
     'toolLoading',
     'toolkitRoots',
+    'useProxy',
     'useWorkspaceFolder',
     'watchSkills',
   ])

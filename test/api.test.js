@@ -307,6 +307,56 @@ test('downloads the newest dependencies or deletes the local ones', async () => 
   assert.deepEqual(calls, ['download', 'remove'])
 })
 
+test('cancels the running download, and says when there is none', async () => {
+  const settings = { update: async () => {}, describe: () => [{ ns: 'matlab-agentic', revision: 1 }] }
+  const { ctx, registered } = fakeContext({ settings, webServer: {} })
+  const state = fakeState({
+    ctx,
+    cancelDependencies: async () => ({ cancelled: true }),
+  })
+  mountPluginApi(state)
+  const route = registered.find(entry => entry.path === API_PATHS.cancel)
+  assert.ok(route, 'the cancel route must be registered')
+
+  const accepted = await invoke(route, { body: '{}' })
+  assert.equal(accepted.status, 202)
+  assert.equal(accepted.json.ok, true)
+  assert.equal(accepted.json.cancelled, true)
+
+  // Nothing to cancel is a refusal of the *request*, not a failed download: the
+  // page shows the reason and the profile is untouched.
+  state.cancelDependencies = async () => ({ cancelled: false, reason: 'no dependency download is running' })
+  const refused = await invoke(route, { body: '{}' })
+  assert.equal(refused.status, 409)
+  assert.equal(refused.json.ok, false)
+  assert.match(refused.json.reason, /no dependency download is running/u)
+})
+
+test('reports the proxy switch and the route the Host really uses', () => {
+  const state = fakeState({
+    status: {
+      github: {
+        region: 'global',
+        regionSource: 'proxy',
+        proxy: null,
+        proxySource: 'proxy',
+        routes: ['direct'],
+        trafficProxy: 'http://192.168.6.1:38151',
+      },
+    },
+    config: {
+      useProxy: { get: () => true },
+      proxyUrl: { get: () => 'http://192.168.6.1:38151' },
+    },
+  })
+  state.ctx = fakeContext().ctx
+  const view = stateView(state)
+  assert.equal(view.config.useProxy, true)
+  assert.equal(view.config.proxyUrl, 'http://192.168.6.1:38151')
+  assert.equal(view.github.trafficProxy, 'http://192.168.6.1:38151')
+  assert.deepEqual(view.github.routes, ['direct'])
+})
+
 test('mutations are handlers and reads are resources, the two carrier shapes', () => {
   const settings = { update: async () => {}, describe: () => [{ ns: 'matlab-agentic', revision: 1 }] }
   const { ctx, registered } = fakeContext({ settings, webServer: {} })

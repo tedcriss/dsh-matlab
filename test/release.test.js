@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -389,4 +389,99 @@ test('gives up when the budget is spent instead of walking every route', async t
     /budget of 0 ms spent with 6 attempt\(s\) untried/u,
   )
   assert.equal(contacted, 0)
+})
+
+test('replaces the installed binary only after the new one is verified', async t => {
+  const dir = await tempDirectory(t)
+  const payload = executableBytes('win32')
+  const installed = join(dir, 'matlab-mcp-server.exe')
+  await writeFile(installed, 'old binary')
+  const seen = {}
+
+  await downloadMcpServer({
+    directory: dir,
+    platform: 'win32',
+    arch: 'x64',
+    fetchImpl: async url => {
+      if (isReleaseApi(url)) return apiAnswer(releaseBody('win32', payload))
+      return new Response(payload, { status: 200 })
+    },
+    beforeReplace: async () => {
+      // The whole point of downloading first: the old program is still there
+      // and complete while the new one waits beside it.
+      seen.installed = await readFile(installed, 'utf8')
+      seen.pending = (await readFile(`${installed}.download`)).byteLength
+    },
+    log: () => {},
+  })
+
+  assert.equal(seen.installed, 'old binary')
+  assert.equal(seen.pending, payload.byteLength)
+  assert.deepEqual(await readFile(installed), payload)
+  await assert.rejects(() => stat(`${installed}.download`), /ENOENT/u)
+})
+
+test('a cancelled download deletes the partial binary and keeps the installed one', async t => {
+  const dir = await tempDirectory(t)
+  const payload = executableBytes('win32')
+  const installed = join(dir, 'matlab-mcp-server.exe')
+  await writeFile(installed, 'old binary')
+  const controller = new AbortController()
+  let reachedDownload
+  const downloading = new Promise(resolve => {
+    reachedDownload = resolve
+  })
+
+  const pending = downloadMcpServer({
+    directory: dir,
+    platform: 'win32',
+    arch: 'x64',
+    signal: controller.signal,
+    fetchImpl: async url => {
+      if (isReleaseApi(url)) return new Response('not found', { status: 404 })
+      // One chunk, then the body waits: the state a user interrupts.
+      const body = new ReadableStream({
+        start(stream) {
+          stream.enqueue(payload.subarray(0, 2_048))
+          reachedDownload()
+          if (controller.signal.aborted) stream.error(controller.signal.reason)
+          controller.signal.addEventListener('abort', () => stream.error(controller.signal.reason), { once: true })
+        },
+      })
+      return new Response(body, { status: 200 })
+    },
+    log: () => {},
+  })
+  await downloading
+  controller.abort(new Error('the dependency download was cancelled'))
+
+  await assert.rejects(() => pending, /the dependency download was cancelled/u)
+  assert.equal(await readFile(installed, 'utf8'), 'old binary', 'the installed binary must survive a cancel')
+  await assert.rejects(() => stat(`${installed}.download`), /ENOENT/u)
+})
+
+test('a swap the caller refuses keeps the installed binary', async t => {
+  const dir = await tempDirectory(t)
+  const payload = executableBytes('win32')
+  const installed = join(dir, 'matlab-mcp-server.exe')
+  await writeFile(installed, 'old binary')
+
+  await assert.rejects(
+    () => downloadMcpServer({
+      directory: dir,
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: async url => {
+        if (isReleaseApi(url)) return apiAnswer(releaseBody('win32', payload))
+        return new Response(payload, { status: 200 })
+      },
+      beforeReplace: async () => {
+        throw new Error('the running server did not close')
+      },
+      log: () => {},
+    }),
+    /the running server did not close/u,
+  )
+  assert.equal(await readFile(installed, 'utf8'), 'old binary')
+  await assert.rejects(() => stat(`${installed}.download`), /ENOENT/u)
 })
