@@ -447,10 +447,11 @@ test('a catalog switched off mounts no switch and keeps the saved selection', as
   assert.ok(text.includes('已整体关闭'), 'the switched-off module must say so')
   const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
   assert.equal(switches.length, 39)
-  // The first 24 belong to MATLAB and stay interactive; the Simulink ones read
-  // as off without losing the stored selection the Host resolved.
+  // The first 24 stay interactive; the Simulink ones keep the selection the Host
+  // resolved and are only disabled, so the page still shows what turning the
+  // module back on would mount.
   assert.ok(switches.slice(0, 24).every(node => node.props.checked === true && node.props.disabled === false))
-  assert.ok(switches.slice(24).every(node => node.props.checked === false && node.props.disabled === true))
+  assert.ok(switches.slice(24).every(node => node.props.checked === true && node.props.disabled === true))
 
   buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
   await page.settle()

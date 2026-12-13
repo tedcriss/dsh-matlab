@@ -322,7 +322,7 @@ Now you can use DeepSeek to work with MATLAB.
 
 最省事的是 **设置 → MATLAB → MATLAB 技能组 / Simulink 技能组**：两个模块都是可上下滚动的两列列表，左列是组名、右列是技能数；点开关后保存即生效，不用重启。每个模块的“全选 / 清空”只作用于自己的工具包，所以关掉一个 Simulink 组不会连带关掉同名的 MATLAB 组。标“必需”的组（Simulink 工具包的 `model-based-design-core`）勾选框已锁定为选中且禁用，点“清空”也会保留它——厂商声明每个用户都需要它，页面与 Host 都不允许关闭。
 
-每个模块顶部的“启用 MATLAB / Simulink 技能”是**整体开关**：关掉后这个工具包的所有技能目录都不挂载（连必需组也不挂载），MCP 工具仍在；逐个组的勾选状态会被保留，重新打开时原样恢复。走配置时写 `disableMatlabSkills: true` / `disableSimulinkSkills: true`。
+每个模块顶部的“启用 MATLAB / Simulink 技能”是**整体开关**：关掉后这个工具包的所有技能目录都不挂载（连必需组也不挂载），MCP 工具仍在；逐个组的勾选状态会被保留，页面仍显示原来的勾选、只是置灰不可点，重新打开时原样恢复。走配置时写 `disableMatlabSkills: true` / `disableSimulinkSkills: true`。
 
 想写进配置就用下面三种写法（都在 profile 的 `cordis.patch.yml` 里覆盖 `matlab-agentic` 这一行）：
 

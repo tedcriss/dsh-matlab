@@ -1012,10 +1012,10 @@ window.__ModuleLoader__.load({
      * the whole catalog cannot be turned off.
      *
      * `enabled` is the module's master switch: when it is off no group of this
-     * toolkit is mounted, so every switch below it reads as off and is disabled.
-     * The master switch is a setting of its own, and the host keeps the stored
-     * group selection while the module is off, so turning it back on restores
-     * exactly what was chosen before.
+     * toolkit is mounted, and every switch below it is disabled — but it keeps
+     * showing the stored check state, so turning the module back on restores
+     * exactly what was chosen before. The rows are dimmed by their disabled
+     * inputs, which is the "switched off" look the user asked for.
      */
     function GroupsSection({ t, view, setting, title, emptyText, groups, editable, selected, onSelected, enabled, masterLabel, masterEditable, onEnabled }) {
       const sectionIds = groups.map(groupKey)
@@ -1024,7 +1024,7 @@ window.__ModuleLoader__.load({
       const rows = groups.map(group => {
         const required = group.required === true
         const key = groupKey(group)
-        const checked = enabled && (required || selected.has(key))
+        const checked = required || selected.has(key)
         return h('label', {
           key,
           className: 'mp-group',
