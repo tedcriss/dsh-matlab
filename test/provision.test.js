@@ -32,20 +32,20 @@ function archiveFor(tag = TAGS.tag) {
  * A fake GitHub: `releases/latest` answers the tag, the archive URL answers the
  * bytes. `onRequest` may throw to fail one route.
  *
- * A `HEAD` request is the route probe the download sends before it picks a
- * mirror, so it is tracked apart from the downloads: a route that fails the
- * body still answers the probe, and an assertion about "which routes were
- * tried for the archive" is about the bodies.
+ * A one-byte range request is the route probe the download sends before it
+ * picks a mirror, so it is tracked apart from the downloads: a route that
+ * fails the body still answers the probe, and an assertion about "which routes
+ * were tried for the archive" is about the bodies.
  */
 function fakeGithub(options = {}) {
   const requests = []
   const probes = []
   const fetchImpl = async (url, init) => {
-    if (init?.method === 'HEAD') {
+    if (init?.headers?.range !== undefined) {
       probes.push(String(url))
-      // These mirrors refuse HEAD, so the chain keeps the order the region
-      // resolved; the speed probe has its own tests in github.test.js.
-      return new Response(null, { status: 405 })
+      // The probe is answered apart from the body download; the speed probe
+      // has its own tests in github.test.js.
+      return new Response('x', { status: 206 })
     }
     requests.push(String(url))
     options.onRequest?.(String(url))

@@ -187,7 +187,7 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 
 三个按钮：
 
-1. **检查更新**（只读三次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。每次探测都走最先可用的加速线路。
+1. **检查更新**（只读几次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。MATLAB MCP Server 的版本还可以由 jsDelivr 的包索引回答——它不依赖 GitHub API，是 `api.github.com` 与发布页都不可达时的最后一条元数据退路。每次探测都走最先可用的加速线路。
 2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后先停掉正在运行的 MCP 桥与技能目录（Windows 不允许替换正在运行的 exe，技能监视器也不该看着目录被重写），**清空**插件自己的那三份产物，再重新下载并挂载最新 Release；进度对话框照常显示，并按工具包分别提示正在下载哪一个。工具包先解压到 `*.incoming`，完整解压成功才就位，二进制是“临时文件 + 原子改名”，且**下载过程中边写边算 SHA-256，与 GitHub 公布的 Release 资产摘要不一致就拒绝安装**（见下文“下载的文件经过校验”）。
 3. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后 MATLAB 工具与技能不可用，需要重新下载。
 
@@ -202,7 +202,7 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 1. `githubProxy`（本插件的配置，最具体）；
 2. `DSHM_GITHUB_PROXY`（运维在环境里设置的覆盖值）；
 3. 当前 profile 的 `.dsh-market/state.json`——DSH 市场“GitHub 加速”保存的自定义前缀与下载区域；
-4. 区域：`downloadRegion` → 市场记录的 `region` → `global`。中国区线路表是 `gh-proxy.com` → `ghfast.top` → 直连。
+4. 区域：`downloadRegion` → 市场记录的 `region` → `global`。中国区线路表是 `gh-proxy.com` → `xsadwsd.kdns.fr` → `fastgit.cc` → 直连。`gh-proxy.com` 负责 GitHub API（版本与摘要）；另外两条负责包体。加速请求由插件自己的 `node:https` 传输发送，而不是全局 `fetch`：部分公共前缀会让 `fetch` 停在响应头之前，`https` 不会。
 
 比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败——2026-11-10 本机日志里就是 `Host startup exceeded 60 seconds`，而那一刻插件正卡在首次下载上；即便走加速线路，首次准备也可能要 1～2 分钟，仍然超预算。所以首次获取被放到**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。
 
@@ -220,7 +220,7 @@ matlab-agentic: the MATLAB MCP Server binary is missing; downloading it in the b
     provisionWaitMs: 30000   # 最多等 30 秒；没完成的部分继续在后台跑
 ```
 
-前缀的用法与公共反代一致：把完整目标 URL 放进路径（`https://gh-proxy.com/https://github.com/...`）。工具包的 `archive/refs/tags/<tag>.tar.gz` 与二进制的 `releases/latest/download/...` 走同一串线路（DSH 市场的 git 线路把直连放首位，因为它只读 ref 广告；这里搬的是几 MB 的包体，所以把加速线路放前面）。每条线路都以直连收尾：镜像挂了应该退化成“慢”，而不是“启动不了”。
+前缀的用法与公共反代一致：把完整目标 URL 放进路径（`https://gh-proxy.com/https://github.com/...`）。工具包的 `archive/refs/tags/<tag>.tar.gz` 与二进制的 `releases/latest/download/...` 走同一串线路（DSH 市场的 git 线路把直连放首位，因为它只读 ref 广告；这里搬的是几 MB 的包体，所以把加速线路放前面）。每条线路都以直连收尾：镜像挂了应该退化成“慢”，而不是“启动不了”。真正的下载前，插件对候选线路各发一个**1 字节的 Range GET**（不是 HEAD）：HEAD 在部分公共前缀上会被挂起，而且测不到包体路径；测到的线路按耗时排前，直连永远收尾，单个探测 4 秒封顶。
 
 实际走了哪条线路，日志与状态路由都会写明：
 
@@ -233,7 +233,7 @@ matlab-agentic: installed …\.dsh\matlab\bin\matlab-mcp-server.exe (19905376 by
 
 ```json
 "github": { "region": "china", "regionSource": "market", "proxy": null, "proxySource": "none",
-            "routes": ["gh-proxy.com", "ghfast.top", "direct"] },
+            "routes": ["gh-proxy.com", "xsadwsd.kdns.fr", "fastgit.cc", "direct"] },
 "server": { "path": "…\\matlab-mcp-server.exe", "source": "download", "downloaded": true,
             "route": "gh-proxy.com", "tag": "v0.16.0", "verified": true }
 ```
@@ -518,12 +518,13 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
 - 客户端是**手写的 ESM 模块**（`client/client.js`，调 `window.__ModuleLoader__.load`），没有打包步骤：`dsh.client` 只声明平台与激活顺序，React 由页面模块表提供，样式只用 `--dsw-alias-*` 主题变量；`manifest` 见 `package.json` 的 `dsh.client`；
 - 目录说明：
   - `lib/activate.js` — 绑定逻辑（发现 → 探测 → 挂载两个传输层；后台准备与按设置重挂）
-  - `lib/api.js` — 设置页与进度对话框用的 JSON 路由（`/plugin/matlab/{state,progress,config,provision}`）
+  - `lib/api.js` — 设置页与进度对话框用的 JSON 路由（`/plugin/matlab/{state,progress,config,provision,update,dependencies,reset}`）
   - `client/client.js` — 设置页（`settings.section`）与进度对话框（`shell.overlay`）
   - `lib/toolkit.js` + `lib/yaml-mini.js` — 读 MathWorks `manifest.yaml`（技能组、`mcp-server-extensions`）
   - `lib/matlab-root.js` / `lib/mcp-binary.js` / `lib/release.js` — 发现与获取
   - `lib/integrity.js` — 下载校验：Release 资产的 SHA-256、声明字节数与响应长度
-  - `lib/github.js` — 沿用 DSH 的 GitHub 加速（区域、多个前缀、`HEAD` 实测选路、回退链，以及 profile 市场状态的读取）
+  - `lib/github.js` — 沿用 DSH 的 GitHub 加速（区域、多个前缀、1 字节 Range GET 实测选路、回退链，以及 profile 市场状态的读取）
+  - `lib/http.js` — 加速线路的 `node:https` 传输：全局 `fetch` 在部分公共前缀上会停在响应头之前，这里提供同一 `Response` 契约的流式实现
   - `lib/args.js` — 把设置翻译成 MATLAB MCP Server 官方参数（含 `existing` 模式的互斥规则）
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）

@@ -86,17 +86,18 @@ test('reads a configured prefix list, comma- or whitespace-separated', () => {
   assert.deepEqual(splitGithubProxies(undefined), [])
 })
 
-/** A fetch that answers a HEAD after `delay` ms on the chosen hosts, and GET with 200. */
+/** A fetch that answers a one-byte range probe after `delay` ms on the chosen hosts. */
 function probeFetch(delays, seen = []) {
   return async (url, init) => {
     const text = String(url)
     const host = new URL(text).host
-    seen.push(`${init?.method ?? 'GET'} ${host}`)
-    if (init?.method === 'HEAD') {
+    const method = init?.method ?? 'GET'
+    seen.push(`${method} ${host}`)
+    if (init?.headers?.range !== undefined) {
       const delay = delays[host]
       if (delay === undefined) throw new Error(`no probe answer for ${host}`)
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
-      return new Response(null, { status: 200 })
+      return new Response('x', { status: 206 })
     }
     return new Response('ok', { status: 200 })
   }
@@ -112,7 +113,7 @@ test('puts the fastest accelerated route first and keeps direct last', async () 
   })
   assert.deepEqual(ranked, ['https://b.example', 'https://a.example', null])
   // Only accelerated routes are measured; the direct route is the fallback.
-  assert.deepEqual(seen, ['HEAD a.example', 'HEAD b.example'])
+  assert.deepEqual(seen, ['GET a.example', 'GET b.example'])
 })
 
 test('keeps the resolved order when no route answers the probe', async () => {

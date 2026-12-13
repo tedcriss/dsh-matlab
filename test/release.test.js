@@ -278,7 +278,7 @@ test('walks the acceleration routes in order and reports the one that served', a
     if (isReleaseApi(text)) throw new Error('no metadata')
     // These mirrors refuse the speed probe; the chain then keeps the order the
     // region resolved rather than inventing one from a failed measurement.
-    if (init?.method === 'HEAD') return new Response(null, { status: 405 })
+    if (init?.headers?.range !== undefined) return new Response(null, { status: 405 })
     hosts.push(new URL(text).host)
     if (text.startsWith('https://gh-proxy.com/')) return new Response('bad gateway', { status: 502 })
     return new Response(executableBytes('win32'), { status: 200 })
@@ -303,11 +303,11 @@ test('downloads through the mirror the speed probe found fastest', async t => {
   const fetchImpl = async (url, init) => {
     const text = String(url)
     if (isReleaseApi(text)) throw new Error('no metadata')
-    if (init?.method === 'HEAD') {
+    if (init?.headers?.range !== undefined) {
       // Only the faster route answers the probe; the other one is measured as
       // absent and keeps its place after it.
-      if (text.startsWith('https://gh-proxy.com/')) throw new Error('no HEAD support')
-      return new Response(null, { status: 200 })
+      if (text.startsWith('https://gh-proxy.com/')) throw new Error('no probe support')
+      return new Response('x', { status: 206 })
     }
     hosts.push(new URL(text).host)
     return new Response(executableBytes('win32'), { status: 200 })

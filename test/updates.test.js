@@ -10,6 +10,8 @@ import {
   parseVersion,
   releaseAssets,
   releaseTagFromText,
+  JSDELIVR_PACKAGE_API,
+  jsdelivrLatestVersion,
 } from '../lib/updates.js'
 
 /** The published digest of the ASCII string `abc`. */
@@ -93,6 +95,43 @@ test('reports every route when nothing answers', async () => {
     }),
     /could not read the newest MATLAB MCP Server release: api via gh-proxy\.com: connect ECONNREFUSED; page via gh-proxy\.com: connect ECONNREFUSED; api via direct: connect ECONNREFUSED; page via direct: connect ECONNREFUSED/u,
   )
+})
+
+test('falls back to the jsDelivr CDN when GitHub metadata is unreachable', async () => {
+  const requested = []
+  const release = await latestServerRelease({
+    routes: ['https://gh-proxy.com'],
+    fetchImpl: async url => {
+      requested.push(String(url))
+      if (String(url).startsWith(`${JSDELIVR_PACKAGE_API}/`)) {
+        return new Response(JSON.stringify({
+          versions: [{ version: '0.16.2' }, { version: '0.17.0' }, { version: '0.16.1' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      throw new Error('connect ECONNREFUSED')
+    },
+    log: () => {},
+  })
+  assert.equal(release.tag, 'v0.17.0')
+  assert.equal(release.version, 'v0.17.0')
+  assert.equal(release.source, 'jsdelivr')
+  assert.equal(release.route, JSDELIVR_PACKAGE_API)
+  assert.ok(requested.some(url => url.startsWith(JSDELIVR_PACKAGE_API)))
+})
+
+test('reads the newest semver from the jsDelivr package index', async () => {
+  const requested = []
+  const release = await jsdelivrLatestVersion({
+    slug: 'matlab/matlab-mcp-server',
+    fetchImpl: async url => {
+      requested.push(String(url))
+      return new Response(JSON.stringify({
+        versions: [{ version: '0.9.2' }, { version: '0.17.0' }, { version: '0.16.9' }],
+      }), { status: 200 })
+    },
+  })
+  assert.deepEqual(release, { tag: 'v0.17.0', version: 'v0.17.0' })
+  assert.equal(requested[0], `${JSDELIVR_PACKAGE_API}/matlab/matlab-mcp-server`)
 })
 
 test('reads the newest toolkit release by its monthly tag', async () => {
