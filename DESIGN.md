@@ -308,9 +308,13 @@ DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Sess
 
 **3）路由显式写明访问策略。** `webServer.register` 的 `auth` 默认就是 `required`（没有 peer 的请求在进入 handler 之前就被拒），但默认值不是承诺：现在每条路由都写 `auth: 'required'`。这不是新增检查，而是把“这些路由只服务本 profile 的浏览器页面”从“框架恰好这样”变成“插件自己声明的”。实测：未认证 `GET /plugin/matlab/status` 与 `POST /plugin/matlab/config` 均为 401，带 browser peer 的同一请求为 200。
 
-**4）一次 Release 发两个资产名。** 商店条目要从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz`，而 `releases/latest/download/<name>` 的文件名是照字面取的，迁移期两个地址都必须可下载。`scripts/release.mjs` 打一次包、复制成两个名字、两个都上传、两个都回读哈希；`.github/workflows/release.yml` 在没有既有资产时补同样的两个。
+**4）一次 Release 发两个资产名。** 商店条目要从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz`，而 `releases/latest/download/<name>` 的文件名是照字面取的，迁移期两个地址都必须可下载。发布 workflow 打一次包、复制成两个名字、两个都上传、两个都校验，并顺带检查包结构（必需文件、不夹带 `assets/`/`test/`/`scripts/`、512 KB 上限）。
 
-**5）同一版本发布到 npm。** 这不是“多一个渠道”的锦上添花：DSH 的两个市场都从 npm 读这件插件——dshmarket 的卡片版本与近 30 天下载量来自目录 feed，而 feed 只对**已发布到 npm** 的条目取这两个数；Desktop 的社区市场只在 npm `latest` 指向一个声明了 `dsh.bundle` 的包时才给“安装”按钮。所以 `scripts/release.mjs` 在打标签之前先 `npm publish`，并轮询到 `dist-tags.latest` 指向新版本才继续：新包名首次发布会先出现一个 `0.0.0-stage` 占位（实测 95 秒后真版本才挂上），不等就会让市场一直描述上一版。Windows 上 `npm` 是 `npm.cmd`，Node 出于 CVE-2024-27980 拒绝无 shell 地 spawn 它，所以脚本优先用**运行它的那个 node** 旁边的 `npm-cli.js`（同一程序、不经 shell），并保留 `--npm-check` 做发版前自检。
+**5）同一版本发布到 npm，且发布只有一个执行者。** 这不是“多一个渠道”的锦上添花：DSH 的两个市场都从 npm 读这件插件——dshmarket 的卡片版本与近 30 天下载量来自目录 feed，而 feed 只对**已发布到 npm** 的条目取这两个数；Desktop 的社区市场只在 npm `latest` 指向一个声明了 `dsh.bundle` 的包时才给“安装”按钮。
+
+发布路径最终收成一条：**手动触发 `.github/workflows/release.yml`**（`gh workflow run release.yml -f version=X`），由它写版本号、推 bump commit、打标签、建 Release、发 npm、三处自检。之前的 `scripts/release.mjs` 本地发布已删除——它和 tag 触发的 CI 会各自 `pack` 一份，两个打包器的 tar 元数据不同，一次并发就把同一个版本发成了两份字节（v1.2.16 实测踩到，见 §5 的资产覆盖事故）。现在只有 CI 打包，所以“两个资产名同字节”“npm 包与 Release 同源”这两条不再依赖时序。
+
+顺带记两条在 Windows 上做本地发布时踩过的坑，留作以后写类似脚本的参考：`npm.cmd` 在 Node 里不能无 shell spawn（CVE-2024-27980），要发布就得用 `node + npm-cli.js`；新包名首次发布会先挂一个 `0.0.0-stage` 占位（实测 95 秒后真版本才挂上），任何“发布后立刻校验”都必须轮询而不是只读一次。
 
 下面这些看起来能“更贴合 0.3.0”，但刻意没做：
 
@@ -325,6 +329,7 @@ DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Sess
 
 | 失败点 | 行为 | 用户看到 |
 | --- | --- | --- |
+| 发布时两个资产名被并发写入不同字节 | workflow 不覆盖已存在资产（无 `--clobber`），改由先写入者胜出 | 曾经发生一次（v1.2.16：115,858 / 116,144），改用单一发布者后不再有时序窗口 |
 | 找不到工具包 | `autoProvision` 为真则安装最新 Release，否则告警继续 | 日志 + `status.toolkit: []`；工具仍可用 |
 | `skillGroups` 里有未知组 | **激活失败**（配置错误自包含，尽早失败） | 报错里列出所有可用组名 |
 | 找不到 MATLAB | 告警继续，让 MCP 服务自己报错 | `status.matlab: undefined` + 服务 stderr |

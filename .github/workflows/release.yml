@@ -1,79 +1,193 @@
-# Attach the prebuilt plugin archives to every release tag.
+# Cut a release: one manual trigger publishes the GitHub Release and npm.
 #
-# The store installs this plugin from a version-free asset under
-# `releases/latest/download/`, so the asset is what makes a tag installable. Two
-# names carry the same bytes: `dsh-plugin-matlab.tgz` for the listed entry and
-# `dsh-matlab.tgz` for the repository-named entry it is moving to. A release
-# without both would leave one channel pointing at a 404.
+# A release is deliberately NOT tied to commits — pushing to `main` must never
+# create a version. A maintainer (or the agent) starts this workflow with the
+# version to release; it then
 #
-# `scripts/release.mjs` uploads them as part of a local release; this workflow is
-# the safety net for a tag pushed by hand (or a release created from the GitHub
-# UI), so the two paths cannot drift into a tag without an asset.
+#   1. writes that version into package.json and pushes the bump commit,
+#   2. tags that commit and creates the GitHub Release with both version-free
+#      assets (`dsh-matlab.tgz` and the historical `dsh-plugin-matlab.tgz`),
+#   3. publishes the same version to npm through the trusted publisher (OIDC),
+#   4. verifies all three: the tag, both assets, and npm.
+#
+# Re-running the same version is safe: every step skips what already exists, so
+# this is also the recovery path when npm publishing failed the first time.
+#
+# npm trusts this workflow by its file name and needs `id-token: write`; there
+# is no npm token in this repository.
 name: release
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, greater than the current package.json (for example 1.2.17)'
+        required: true
+        type: string
   push:
     tags:
       - 'v*'
 
 permissions:
   contents: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  release:
     runs-on: ubuntu-latest
     env:
       ASSETS: dsh-plugin-matlab.tgz dsh-matlab.tgz
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+
+      - name: Require npm that can use the trusted publisher
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process")
+            const version = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim()
+            const [major, minor] = version.split(".").map(Number)
+            if (major < 11 || (major === 11 && minor < 5)) {
+              console.error(`npm ${version} cannot use trusted publishing; 11.5.1 or later is required`)
+              process.exit(1)
+            }
+            console.log(`npm ${version} can use the trusted publisher`)
+          '
+
+      - name: Plan the version
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          current=$(node -p "require('./package.json').version")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version='${{ inputs.version }}'
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || {
+            echo "\"$version\" is not a plain semver version" >&2
+            exit 1
+          }
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "$version" != "$current" ]; then
+            echo "tag v$version does not match package.json ($current)" >&2
+            exit 1
+          fi
+          if [ "$version" != "$current" ]; then
+            lowest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | head -1)
+            if [ "$lowest" = "$version" ]; then
+              echo "$version is not newer than package.json ($current)" >&2
+              exit 1
+            fi
+            echo "bump=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "bump=0" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "releasing $version (package.json has $current)"
+
+      - name: Write the version and push the bump commit
+        if: steps.plan.outputs.bump == '1'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs")
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
+            pkg.version = process.argv[1]
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
+          ' "$VERSION"
+          git config user.name "dsh-matlab release"
+          git config user.email "xuyuntao@189.cn"
+          git add package.json
+          git commit -m "chore(release): v$VERSION"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+
       - name: Test
         run: npm test
-      - name: Pack the plugin
+
+      - name: Tag the release
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          mkdir -p dist
-          npm pack --pack-destination dist
-          version=$(node -p "require('./package.json').version")
-          # The asset names carry no version: `latest/download/` takes the name
-          # literally, so a versioned name would 404 the day the next tag ships.
-          # Both channels must deliver identical bytes, so the second name is a
-          # copy of the archive this job tested rather than a second pack.
-          mv "dist/dsh-matlab-$version.tgz" dist/dsh-plugin-matlab.tgz
-          cp dist/dsh-plugin-matlab.tgz dist/dsh-matlab.tgz
-      - name: Create or update the GitHub Release
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "tag v$VERSION already exists"
+          else
+            git tag -a "v$VERSION" -m "dsh-matlab $VERSION"
+            git push origin "v$VERSION"
+          fi
+
+      - name: Pack and publish the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          # A local release (`scripts/release.mjs`) uploads the assets it tested
-          # and verified; overwriting them with this job's `npm pack` output
-          # would publish bytes nobody verified (the two packers differ in tar
-          # metadata). This job therefore fills gaps and never replaces bytes.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "the release already exists; filling any missing asset"
-          else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --latest \
-              --notes "dsh-matlab $GITHUB_REF_NAME"
+          set -euo pipefail
+          mkdir -p dist
+          npm pack --pack-destination dist
+          mv "dist/dsh-matlab-$VERSION.tgz" dist/dsh-plugin-matlab.tgz
+          # Both names must deliver identical bytes: a store entry installs
+          # whichever name it points at, and the two channels have to agree.
+          cp dist/dsh-plugin-matlab.tgz dist/dsh-matlab.tgz
+          listing=$(tar -tzf dist/dsh-plugin-matlab.tgz)
+          for required in package/package.json package/lib/index.js package/client/client.js package/cordis.patch.yml; do
+            printf '%s\n' "$listing" | grep -qx "$required" || { echo "the archive is missing $required" >&2; exit 1; }
+          done
+          if printf '%s\n' "$listing" | grep -Eq '^package/(assets|test|scripts)/'; then
+            echo "the archive ships repository-only material" >&2
+            exit 1
           fi
-          present=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          size=$(stat -c %s dist/dsh-plugin-matlab.tgz)
+          if [ "$size" -gt 524288 ]; then
+            echo "the archive is ${size} bytes, above the 512 KB ceiling" >&2
+            exit 1
+          fi
+          if ! gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release create "v$VERSION" --title "v$VERSION" --latest --generate-notes
+          fi
+          present=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
           for asset in $ASSETS; do
             if printf '%s\n' "$present" | grep -qx "$asset"; then
-              echo "the release already carries $asset; leaving it alone"
+              echo "the release already carries $asset"
               continue
             fi
-            # No --clobber, ever. A concurrent publisher (the local release
-            # command uploads the archive it tested and hash-verified) must win:
-            # replacing its bytes with this job's independent `npm pack` would
-            # publish a second, differently-packed archive under the same name
-            # and version. An "already exists" refusal therefore just means the
-            # other publisher got there first.
-            if ! gh release upload "$GITHUB_REF_NAME" "dist/$asset"; then
-              if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$asset"; then
-                echo "another publisher added $asset while this job ran; keeping its bytes"
-              else
-                echo "could not upload $asset and no publisher supplied it" >&2
-                exit 1
-              fi
-            fi
+            gh release upload "v$VERSION" "dist/$asset"
           done
+
+      - name: Publish to npm through the trusted publisher
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+            echo "$name@$VERSION is already on npm"
+            exit 0
+          fi
+          npm publish --access public
+
+      - name: Verify the tag, both assets, and npm
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          npm view "$name@$VERSION" version | grep -qx "$VERSION"
+          git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null
+          have=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
+          for asset in $ASSETS; do
+            printf '%s\n' "$have" | grep -qx "$asset" || { echo "missing asset $asset" >&2; exit 1; }
+          done
+          echo "released $name@$VERSION: tag v$VERSION, both assets, and npm"

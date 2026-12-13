@@ -66,8 +66,7 @@
     }
   },
   "scripts": {
-    "test": "node --test",
-    "release": "node scripts/release.mjs"
+    "test": "node --test"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",

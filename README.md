@@ -461,10 +461,16 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 
 ```bash
 pnpm install         # 只为开发：装 @deepseek-ai/cordis，用于激活契约测试
-node --test          # 190 个用例；插件本身无构建步骤、无运行时依赖
-node scripts/release.mjs --dry-run   # 打 Release 包并校验包内结构（不推远端）
-node scripts/release.mjs             # 打标签、推 origin+gitee、发 Release 并上传资产
+node --test          # 191 个用例；插件本身无构建步骤、无运行时依赖
+
+# 发版：手动触发一次 workflow，由它建 Release 并把同一版本发到 npm
+gh workflow run release.yml -f version=1.2.18
+gh run watch         # 看这次发布跑完（打标签、两个资产、npm 三步都会自检）
 ```
+
+**发布是手动触发的，不随 commit 自动发生。** 推送 `main` 永远不产生版本；发版只有两条路：上面的 `workflow_dispatch`（推荐，由它改版本号、推 bump commit、打标签、建 Release、发 npm），或手工推一个 `v*` 标签让同一个 workflow 走“标签模式”。两条路都幂等：重复触发同一版本时，已存在的版本号 / 标签 / 资产 / npm 包各自跳过，所以它也是失败后的重试入口。
+
+发布到 npm 走的是**可信发布（OIDC）**：`.github/workflows/release.yml` 声明 `id-token: write`，npm 侧为该包登记的唯一可信发布者就是“GitHub Actions + tedcriss/dsh-matlab + `release.yml`”，仓库里不放任何 npm token。发布链是：触发 workflow → 建 GitHub Release（两个同字节资产）→ 同一版本 `npm publish` → 校验标签、资产与 npm 三处一致。
 
 - 纯 ESM，`lib/` 即运行时，无需编译；
 - 四个 `@deepseek-ai/*` 依赖都声明为 **optional peer**：它们由 DSH 安装本身提供，若声明成必需依赖，包管理器会去公共 registry 取（`@deepseek-ai/schemastery` 在 npm 上会连带拉取未发布的 DSH 包而安装失败）；
@@ -482,9 +488,7 @@ node scripts/release.mjs             # 打标签、推 origin+gitee、发 Releas
   - `lib/args.js` — 把设置翻译成 MATLAB MCP Server 官方参数（含 `existing` 模式的互斥规则）
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）
-  - `scripts/release.mjs` — 测试 → `pnpm pack` → 校验包结构 → 打标签 → 推两个远端 → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 回读两个 `latest/download` 地址确认可下载
-    - 发版前可先跑 `node scripts/release.mjs --npm-check`：只打印它会用的 npm、当前登录账号与 npm 上的 `latest`，不发布；
-    - 同一版本随后发布到 npm（`npm publish --access public`），并轮询到 `dist-tags.latest` 指向它再继续——市场读的是 npm，跳步会让卡片停在旧版本；确实只想发 GitHub 时用 `SKIP_NPM=1`。
+  - `.github/workflows/release.yml` — 唯一发布者：校验版本 → `npm test` → 写版本号并推 bump commit → 打标签 → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 经 OIDC 发 npm → 三处自检。包结构检查（必需文件、不夹带 `assets/`/`test/`/`scripts/`、512 KB 上限）也在这里。
 
 ## 许可
 
