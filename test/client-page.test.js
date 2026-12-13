@@ -213,7 +213,7 @@ function buttons(nodes) {
 }
 
 /** The payload the page reads, built by the Host's own projection. */
-function pagePayload({ legacy = false, previousRelease = false } = {}) {
+function pagePayload({ legacy = false, previousRelease = false, platform = 'win32', unresolved = false } = {}) {
   const group = (kind, index, required = false) => ({
     id: `${kind}:group-${index}`,
     name: `group-${index}`,
@@ -250,6 +250,13 @@ function pagePayload({ legacy = false, previousRelease = false } = {}) {
     warnings: [],
     error: undefined,
     diagnostics: 'done',
+  }
+  status.platform = platform
+  if (unresolved) {
+    // No discovered MATLAB root or server path, so the page falls back to its
+    // platform examples instead of showing a resolved path.
+    status.matlab = undefined
+    delete status.server
   }
   const state = {
     ctx: { get: name => name === 'settings' ? { describe: () => [{ ns: 'matlab-agentic', revision: 1 }] } : undefined },
@@ -378,6 +385,36 @@ test('the composer menu offers a connection reset and the plugin page', async ()
   const injected = entry.spec.inject()
   assert.equal(typeof injected.openPlugin, 'function')
   assert.equal(typeof injected.t, 'function')
+})
+
+test('the path examples follow the Host platform, not the browser', async () => {
+  const cases = [
+    {
+      platform: 'linux',
+      root: '/usr/local/MATLAB/R2025b',
+      folder: '/home/you/MATLAB',
+      server: '/home/you/.dsh/matlab/bin/matlab-mcp-server',
+    },
+    {
+      platform: 'darwin',
+      root: '/Applications/MATLAB_R2025b.app',
+      folder: '/Users/you/Documents/MATLAB',
+      server: '/Users/you/.dsh/matlab/bin/matlab-mcp-server',
+    },
+    {
+      platform: 'win32',
+      root: 'C:\\Program Files\\MATLAB\\R2025b',
+      folder: 'C:\\Users\\you\\Documents\\MATLAB',
+      server: 'C:\\Users\\you\\.dsh\\matlab\\bin\\matlab-mcp-server.exe',
+    },
+  ]
+  for (const entry of cases) {
+    const page = await openPage({ platform: entry.platform, unresolved: true })
+    const byId = id => elements(page.rendered, 'input').find(node => node.props.id === id)
+    assert.equal(byId('mp-section-matlab-root').props.placeholder, entry.root)
+    assert.equal(byId('mp-section-working-folder').props.placeholder, entry.folder)
+    assert.equal(byId('mp-section-server-path').props.placeholder, entry.server)
+  }
 })
 
 test('the page draws both toolkits and one dependency row for each', async () => {

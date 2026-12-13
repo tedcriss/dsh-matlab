@@ -308,11 +308,13 @@ window.__ModuleLoader__.load({
      * placeholder colour and never written into the configuration. Paths and
      * identifiers read the same in every language, so they live together here
      * instead of being duplicated in both dictionaries.
+     *
+     * The three path examples are per platform: the page can be served by a
+     * Linux DSH and viewed from a Windows browser, so the browser's own platform
+     * would be the wrong answer. The Host reports `platform` in its state
+     * payload; {@link placeholdersFor} picks the matching set.
      */
     const PLACEHOLDERS = {
-      matlabRoot: 'C:\\Program Files\\MATLAB\\R2025b',
-      initialWorkingFolder: 'C:\\Users\\you\\Documents\\MATLAB',
-      mcpServerPath: 'C:\\Users\\you\\.dsh\\matlab\\bin\\matlab-mcp-server.exe',
       serverName: 'matlab',
       agentName: 'DeepSeek',
       toolCallTimeoutMs: '600000',
@@ -320,6 +322,49 @@ window.__ModuleLoader__.load({
       githubProxy: 'https://gh-proxy.com',
       provisionTimeoutMs: '300000',
       provisionWaitMs: '0',
+    }
+
+    const PATH_PLACEHOLDERS = {
+      win32: {
+        matlabRoot: 'C:\\Program Files\\MATLAB\\R2025b',
+        initialWorkingFolder: 'C:\\Users\\you\\Documents\\MATLAB',
+        mcpServerPath: 'C:\\Users\\you\\.dsh\\matlab\\bin\\matlab-mcp-server.exe',
+      },
+      darwin: {
+        matlabRoot: '/Applications/MATLAB_R2025b.app',
+        initialWorkingFolder: '/Users/you/Documents/MATLAB',
+        mcpServerPath: '/Users/you/.dsh/matlab/bin/matlab-mcp-server',
+      },
+      linux: {
+        matlabRoot: '/usr/local/MATLAB/R2025b',
+        initialWorkingFolder: '/home/you/MATLAB',
+        mcpServerPath: '/home/you/.dsh/matlab/bin/matlab-mcp-server',
+      },
+    }
+
+    /**
+     * The Host platform behind the page.
+     *
+     * A current Host reports it. An older Host does not, so a resolved path is
+     * inspected instead; when neither answer is available, the Windows examples
+     * stay as the last resort the page shipped with.
+     */
+    function hostPlatform(state) {
+      if (typeof state?.platform === 'string' && state.platform !== '') return state.platform
+      const sample = state?.server?.path ?? state?.matlab?.root
+      if (typeof sample === 'string') {
+        if (/^[A-Za-z]:[\\/]/u.test(sample)) return 'win32'
+        if (sample.startsWith('/')) {
+          return sample.startsWith('/Users/') || sample.startsWith('/Applications/') ? 'darwin' : 'linux'
+        }
+      }
+      return 'win32'
+    }
+
+    /** The common examples plus the three path examples of the Host platform. */
+    function placeholdersFor(state) {
+      const platform = hostPlatform(state)
+      return { ...PLACEHOLDERS, ...(PATH_PLACEHOLDERS[platform] ?? PATH_PLACEHOLDERS.linux) }
     }
 
     /**
@@ -1165,6 +1210,7 @@ window.__ModuleLoader__.load({
 
     function MatlabSection({ t, view, state, draft, onDraft }) {
       const editable = state.editable
+      const ph = placeholdersFor(state)
       const id = name => `mp-${view}-${name}`
       return h(Section, { title: t('matlabTitle'), view },
         h(Field, { id: id('matlab-root'), label: t('matlabRoot') },
@@ -1172,7 +1218,7 @@ window.__ModuleLoader__.load({
             id: id('matlab-root'),
             value: draft.matlabRoot,
             disabled: !editable,
-            placeholder: discoveredValue(state.matlab, 'root') ?? PLACEHOLDERS.matlabRoot,
+            placeholder: discoveredValue(state.matlab, 'root') ?? ph.matlabRoot,
             onChange: value => onDraft({ ...draft, matlabRoot: value }),
           })),
         h(GroupField, { id: id('display-mode'), label: t('displayMode') },
@@ -1214,7 +1260,7 @@ window.__ModuleLoader__.load({
             id: id('working-folder'),
             value: draft.initialWorkingFolder,
             disabled: !editable || draft.useWorkspaceFolder === true,
-            placeholder: PLACEHOLDERS.initialWorkingFolder,
+            placeholder: ph.initialWorkingFolder,
             onChange: value => onDraft({ ...draft, initialWorkingFolder: value }),
           })),
         h(SwitchField, {
@@ -1235,6 +1281,7 @@ window.__ModuleLoader__.load({
 
     function ServerSection({ t, view, state, draft, onDraft }) {
       const editable = state.editable
+      const ph = placeholdersFor(state)
       const id = name => `mp-${view}-${name}`
       return h(Section, { title: t('serverTitle'), view },
         h(GroupField, { id: id('tool-loading'), label: t('toolLoading') },
@@ -1254,7 +1301,7 @@ window.__ModuleLoader__.load({
             id: id('server-path'),
             value: draft.mcpServerPath,
             disabled: !editable,
-            placeholder: discoveredValue(state.server, 'path') ?? PLACEHOLDERS.mcpServerPath,
+            placeholder: discoveredValue(state.server, 'path') ?? ph.mcpServerPath,
             onChange: value => onDraft({ ...draft, mcpServerPath: value }),
           })),
         h(Field, { id: id('server-name'), label: t('serverName') },
@@ -1262,7 +1309,7 @@ window.__ModuleLoader__.load({
             id: id('server-name'),
             value: draft.serverName,
             disabled: !editable,
-            placeholder: PLACEHOLDERS.serverName,
+            placeholder: ph.serverName,
             onChange: value => onDraft({ ...draft, serverName: value }),
           })),
         h(Field, { id: id('agent-name'), label: t('agentName') },
@@ -1270,7 +1317,7 @@ window.__ModuleLoader__.load({
             id: id('agent-name'),
             value: draft.agentName,
             disabled: !editable,
-            placeholder: PLACEHOLDERS.agentName,
+            placeholder: ph.agentName,
             onChange: value => onDraft({ ...draft, agentName: value }),
           })),
         h(Field, { id: id('call-timeout'), label: t('callTimeout') },
@@ -1280,7 +1327,7 @@ window.__ModuleLoader__.load({
             invalid: numberInvalid(draft.toolCallTimeoutMs, 1),
             value: draft.toolCallTimeoutMs,
             disabled: !editable,
-            placeholder: PLACEHOLDERS.toolCallTimeoutMs,
+            placeholder: ph.toolCallTimeoutMs,
             onChange: value => onDraft({ ...draft, toolCallTimeoutMs: value }),
           })),
         h(Field, { id: id('startup-timeout'), label: t('startupTimeout') },
@@ -1290,7 +1337,7 @@ window.__ModuleLoader__.load({
             invalid: numberInvalid(draft.startupTimeoutMs, 0),
             value: draft.startupTimeoutMs,
             disabled: !editable,
-            placeholder: PLACEHOLDERS.startupTimeoutMs,
+            placeholder: ph.startupTimeoutMs,
             onChange: value => onDraft({ ...draft, startupTimeoutMs: value }),
           })))
     }

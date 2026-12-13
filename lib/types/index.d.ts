@@ -152,6 +152,8 @@ export interface ActivationStatus {
   readonly plugin: string
   /** The plugin's own version, read from its `package.json`. */
   readonly version: string
+  /** Host platform (`process.platform`); the page picks path examples from it. */
+  readonly platform?: string
   readonly phase: 'starting' | 'skills' | 'tools' | 'provisioning' | 'ready' | 'failed'
 
   readonly matlab?: MatlabRoot

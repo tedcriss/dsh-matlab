@@ -146,6 +146,12 @@ test('reports the live state the Settings page renders', () => {
   assert.equal(view.revision, null)
 })
 
+test('reports the Host platform so path examples match the machine', () => {
+  const state = fakeState({ status: { platform: 'linux' } })
+  state.ctx = fakeContext().ctx
+  assert.equal(stateView(state).platform, 'linux')
+})
+
 test('reports a saved field before the remount catches up', () => {
   // DSH commits volatile fields in place; `state.options` is only the last
   // applied snapshot, which remount refreshes a moment later. The page reloads

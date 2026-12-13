@@ -230,6 +230,7 @@ test('mounts the skill provider and the MCP bridge against MathWorks artifacts',
   assert.equal(status.phase, 'ready')
   assert.equal(status.plugin, 'dsh-matlab')
   assert.equal(status.version, VERSION)
+  assert.equal(status.platform, process.platform)
   assert.equal(mounts.length, 2)
 
   const skills = mounts[0].config
