@@ -774,6 +774,71 @@ test('installing the missing toolkit keeps the catalog already on disk', async t
   )
 })
 
+test('a catalog switched off mounts no group but leaves the other one alone', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const matlabToolkit = await makeToolkit(dir)
+  const simulinkToolkit = await makeSimulinkToolkit(dir)
+  const webServer = recordingWebServer()
+  const { ctx, mounts } = fakeContext({ skills: {}, webServer })
+
+  const status = await activate(ctx, baseConfig({
+    toolkitRoots: [matlabToolkit, simulinkToolkit],
+    mcpServerPath: binary,
+    disableSimulinkSkills: true,
+  }), seams(binary))
+
+  // Only the MATLAB directories are mounted; the switch is stronger than a
+  // required group, and the Simulink toolkit itself stays installed.
+  assert.deepEqual(mounts[0].config.customSkillDirs, [
+    join(matlabToolkit, 'skills-catalog', 'core'),
+    join(matlabToolkit, 'skills-catalog', 'extra'),
+  ])
+  assert.deepEqual(status.skills.map(group => group.name), ['core', 'extra'])
+  assert.deepEqual(status.toolkit.map(toolkit => toolkit.kind), ['matlab', 'simulink'])
+
+  // Its MCP tool extension is a tool, not a skill: switching the skills off
+  // must not take the tools away.
+  assert.ok(mounts[1].config.args.includes(`--extension-file=${join(simulinkToolkit, 'tools', 'tools.json')}`))
+
+  const route = webServer.registered.find(entry => entry.path === API_PATHS.state)
+  const view = await (await route.resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  assert.equal(view.config.disableSimulinkSkills, true)
+  assert.ok(view.groups.filter(group => group.kind === 'simulink').every(group => group.selected === false))
+  // The stored selection still resolves over both catalogs, so the page can
+  // show what switching the module back on would restore.
+  assert.ok(view.selectedGroups.includes('simulink:sm-core'))
+})
+
+test('switching both catalogs off leaves the MCP tools mounted', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const matlabToolkit = await makeToolkit(dir)
+  const simulinkToolkit = await makeSimulinkToolkit(dir)
+  const { ctx, mounts } = fakeContext()
+
+  const status = await activate(ctx, baseConfig({
+    toolkitRoots: [matlabToolkit, simulinkToolkit],
+    mcpServerPath: binary,
+    disableMatlabSkills: true,
+    disableSimulinkSkills: true,
+  }), seams(binary))
+
+  assert.equal(status.phase, 'ready')
+  assert.deepEqual(status.skills, [])
+  // One mount only: the MCP client. No skill provider is registered at all.
+  assert.equal(mounts.length, 1)
+  assert.equal(mounts[0].config.transport, 'stdio')
+})
+
 test('a first-time fetch never holds activation, because DSH abandons a slow start', async t => {  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   process.env.DSH_HOME = join(dir, 'dsh-home')

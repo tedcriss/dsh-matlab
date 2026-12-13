@@ -71,6 +71,10 @@ export interface ConfigOptions {
   toolkitRoots: string[]
   /** Skill groups to load as `<kind>:<name>`; empty loads every group, a bare name matches every toolkit. */
   skillGroups: string[]
+  /** Mount no MATLAB Agentic Toolkit skill group at all; the MCP tools stay available. */
+  disableMatlabSkills: boolean
+  /** Mount no Simulink Agentic Toolkit skill group at all; the MCP tool extensions stay available. */
+  disableSimulinkSkills: boolean
   /** Extra MCP tool definition files passed as `--extension-file`. */
   extensionFiles: string[]
   /** Reload the skill catalog when the toolkit changes on disk. */
@@ -643,6 +647,8 @@ export declare function resolveOptions(config: ConfigOptions): {
   provisionWaitMs: number
   toolkitRoots: string[]
   skillGroups: string[]
+  disableMatlabSkills: boolean
+  disableSimulinkSkills: boolean
   extensionFiles: string[]
   watchSkills: boolean
   probe: boolean

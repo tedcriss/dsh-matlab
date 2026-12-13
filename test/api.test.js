@@ -129,6 +129,8 @@ test('reports the live state the Settings page renders', () => {
   assert.equal(view.version, '1.1.2')
   assert.equal(view.config.matlabRoot, '')
   assert.equal(view.config.sessionMode, 'auto')
+  assert.equal(view.config.disableMatlabSkills, false)
+  assert.equal(view.config.disableSimulinkSkills, false)
   assert.equal(view.groups.length, 3)
   assert.equal(view.groups[0].selected, true)
   // The switches come from the stored selection, not from the mount: a save is

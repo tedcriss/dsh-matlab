@@ -333,6 +333,7 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 - **组名会重名，选择必须带类型。** 两个工具包各有 `aerospace`、`code-generation`、`control-systems`、`rf-and-mixed-signal`、`signal-processing` 五个同名组。`skillGroups` 因此写 `kind:name`（`simulink:signal-processing`）；裸组名继续接受，含义是“匹配所有工具包里的同名组”，也就是旧版本的语义。页面的开关直接提交 `id`，所以两个模块的“全选 / 清空”互不影响；必需组（Simulink 的 `model-based-design-core`）仍由 Host 强制补回。
 - **一个服务器，两个扩展文件。** 两个工具包的 `mcp-server-extensions` 都进同一个 `--extension-file` 列表，所以 MCP 桥只连一次；技能目录则是每一组一个 root（§2 的理由不变）。
 - **依赖表按行拆开。** 设置页的“依赖”从两行变三行（MCP Server / MATLAB / Simulink），检查更新与下载都按 `kind` 独立执行；“清空本地依赖”删除两个工具包目录与二进制。
+- **每个目录一个总开关，监视器只有一个。** 页面模块顶部是 `disableMatlabSkills` / `disableSimulinkSkills`：关闭后该 `kind` 的任何组都不挂载（必需组也不挂载），但 MCP 工具与工具扩展不受影响。组选择仍由 `skillGroups` 单独解析，所以“关闭 → 打开”不会丢用户的逐组勾选；页面用解析结果画开关，关闭时只是不显示为选中。监视器属于技能提供方，一个 provider 同时拥有两个工具包的目录，因此它是“技能目录”一节里的一个开关（两个模块共用），而不是每模块各一个——复制成两个只会是同一值的两个控件。
 
 限制：`manifest.yaml` 里没有类型字段，`kind` 只能从 `display-name` 与目录名推断；用户自建的裁剪目录因此可能落进 `other`，页面会为它单独显示一个模块，而不是把它当成 MATLAB 的技能组。
 

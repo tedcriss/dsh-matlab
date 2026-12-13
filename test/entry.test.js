@@ -90,6 +90,8 @@ test('declares the documented configuration fields', () => {
   assert.deepEqual(fields, [
     'agentName',
     'autoProvision',
+    'disableMatlabSkills',
+    'disableSimulinkSkills',
     'disableTelemetry',
     'displayMode',
     'downloadRegion',

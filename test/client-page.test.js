@@ -213,7 +213,7 @@ function buttons(nodes) {
 }
 
 /** The payload the page reads, built by the Host's own projection. */
-function pagePayload({ legacy = false } = {}) {
+function pagePayload({ legacy = false, previousRelease = false } = {}) {
   const group = (kind, index, required = false) => ({
     id: `${kind}:group-${index}`,
     name: `group-${index}`,
@@ -270,13 +270,25 @@ function pagePayload({ legacy = false } = {}) {
     updates: null,
   }
   const payload = stateView(state)
+  if (previousRelease) {
+    // The release that introduced the Simulink module, before the catalog
+    // master switches existed: everything else is current.
+    const config = { ...payload.config }
+    delete config.disableMatlabSkills
+    delete config.disableSimulinkSkills
+    return { payload: { ...payload, config }, groups }
+  }
   if (!legacy) return { payload, groups }
 
   // What the release before the Simulink support answered: no resolved
   // selection, no per-toolkit releases, no group kind and no group id.
+  const config = { ...payload.config }
+  delete config.disableMatlabSkills
+  delete config.disableSimulinkSkills
   return {
     payload: {
       ...payload,
+      config,
       selectedGroups: undefined,
       toolkitReleases: undefined,
       groups: groups.map(entry => ({
@@ -355,8 +367,15 @@ test('the page draws both toolkits and one dependency row for each', async () =>
   }
   assert.deepEqual(
     elements(page.rendered, 'h2').map(node => textOf(node).trim()),
-    ['依赖', 'MATLAB 技能组', 'Simulink 技能组', 'MATLAB', 'MCP Server', '下载'],
+    ['依赖', '技能目录', 'MATLAB 技能组', 'Simulink 技能组', 'MATLAB', 'MCP Server', '下载'],
   )
+  // The watcher belongs to the one skill provider, so the page shows it once,
+  // above both modules, followed by each module's own master switch.
+  const switchLabels = elements(page.rendered, 'button')
+    .filter(node => node.props.role === 'switch')
+    .map(node => node.props['aria-label'])
+  assert.deepEqual(switchLabels.slice(0, 3), ['监视工具包变化', '启用 MATLAB 技能', '启用 Simulink 技能'])
+  assert.equal(switchLabels.filter(label => label === '监视工具包变化').length, 1)
   // Every group of both catalogs has a switch, and all of them start on.
   const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
   assert.equal(switches.length, 39)
@@ -391,10 +410,16 @@ test('a Host from before the Simulink support gets one module and bare group nam
   assert.ok(text.includes('宿主仍在运行旧版插件'))
   assert.deepEqual(
     elements(page.rendered, 'h2').map(node => textOf(node).trim()),
-    ['依赖', 'MATLAB 技能组', 'MATLAB', 'MCP Server', '下载'],
+    ['依赖', '技能目录', 'MATLAB 技能组', 'MATLAB', 'MCP Server', '下载'],
   )
   const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
   assert.equal(switches.length, 39, 'the old Host reports its whole catalog as MATLAB groups')
+  // Its settings service would refuse the new master-switch field, so the page
+  // shows the switch locked instead of letting the save fail.
+  const master = elements(page.rendered, 'button')
+    .filter(node => node.props.role === 'switch')
+    .find(node => node.props['aria-label'] === '启用 MATLAB 技能')
+  assert.equal(master.props.disabled, true)
 
   switches.at(-1).props.onChange({ target: { checked: false } })
   await page.settle()
@@ -407,4 +432,48 @@ test('a Host from before the Simulink support gets one module and bare group nam
   // That Host matches skill groups by bare name, so a qualified name would be an
   // unknown group and fail its remount.
   assert.ok(chosen.every(name => !name.includes(':')), 'the old Host only understands bare names')
+})
+
+test('a catalog switched off mounts no switch and keeps the saved selection', async () => {
+  const page = await openPage()
+  const master = elements(page.rendered, 'button')
+    .filter(node => node.props.role === 'switch')
+    .find(node => node.props['aria-label'] === '启用 Simulink 技能')
+  assert.ok(master, 'the Simulink module must have its own master switch')
+  master.props.onClick()
+  await page.settle()
+
+  const text = textOf(page.rendered[0]).replace(/\s+/gu, ' ')
+  assert.ok(text.includes('已整体关闭'), 'the switched-off module must say so')
+  const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
+  assert.equal(switches.length, 39)
+  // The first 24 belong to MATLAB and stay interactive; the Simulink ones read
+  // as off without losing the stored selection the Host resolved.
+  assert.ok(switches.slice(0, 24).every(node => node.props.checked === true && node.props.disabled === false))
+  assert.ok(switches.slice(24).every(node => node.props.checked === false && node.props.disabled === true))
+
+  buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
+  await page.settle()
+  const posted = page.posts.filter(post => post.url.endsWith('/config')).at(-1)
+  assert.equal(posted.body.patch.disableSimulinkSkills, true)
+  // Switching the catalog off is not a group edit: the per-group list stays as
+  // it was, so switching it back on restores the same switches.
+  assert.ok(!('skillGroups' in posted.body.patch))
+})
+
+test('a Host without the master-switch fields locks them and says why', async () => {
+  // The release that added the Simulink module: both catalogs and the qualified
+  // group names are there, but `disableMatlabSkills` is not a field it can save.
+  const page = await openPage({ previousRelease: true })
+  const text = textOf(page.rendered[0]).replace(/\s+/gu, ' ')
+  assert.ok(text.includes('宿主仍是上一版插件'))
+  assert.deepEqual(
+    elements(page.rendered, 'h2').map(node => textOf(node).trim()),
+    ['依赖', '技能目录', 'MATLAB 技能组', 'Simulink 技能组', 'MATLAB', 'MCP Server', '下载'],
+  )
+  const masters = elements(page.rendered, 'button')
+    .filter(node => node.props.role === 'switch')
+    .filter(node => String(node.props['aria-label'] ?? '').startsWith('启用 '))
+  assert.deepEqual(masters.map(node => node.props['aria-label']), ['启用 MATLAB 技能', '启用 Simulink 技能'])
+  assert.ok(masters.every(node => node.props.disabled === true))
 })

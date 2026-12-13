@@ -130,6 +130,11 @@ window.__ModuleLoader__.load({
         timeout: '准备预算（ms）',
         wait: '启动等待（ms）',
         watch: '监视工具包变化',
+        skillsTitle: '技能目录',
+        watchNote: '两个工具包共用同一条监视器：工具包目录变化后，已挂载的技能会自动刷新。',
+        enableMatlabSkills: '启用 MATLAB 技能',
+        enableSimulinkSkills: '启用 Simulink 技能',
+        moduleOff: '已整体关闭',
         updateKindTitle: '正在更新 MATLAB 依赖',
         progressTitle: '正在准备 MATLAB 依赖',
         progressToolkitMatlab: '正在下载 MATLAB Agentic Toolkit 发布包…',
@@ -143,6 +148,7 @@ window.__ModuleLoader__.load({
         progressRetry: '重试',
         seconds: '秒',
         hostRestart: '宿主仍在运行旧版插件：技能开关暂按旧格式保存。重启 DSH 后，Simulink 技能组与两个工具包的更新检查才会生效。',
+        hostRestartSwitches: '宿主仍是上一版插件：本次新增的“技能目录”监视开关与两个技能总开关需要重启 DSH 后才能保存。',
       },
       en: {
         nav: 'MATLAB',
@@ -236,6 +242,11 @@ window.__ModuleLoader__.load({
         timeout: 'Download budget (ms)',
         wait: 'Startup wait (ms)',
         watch: 'Watch the toolkit',
+        skillsTitle: 'Skill catalog',
+        watchNote: 'Both toolkits share one watcher: when a toolkit directory changes, the mounted skills refresh.',
+        enableMatlabSkills: 'Enable MATLAB skills',
+        enableSimulinkSkills: 'Enable Simulink skills',
+        moduleOff: 'Switched off',
         updateKindTitle: 'Updating MATLAB dependencies',
         progressTitle: 'Preparing MATLAB dependencies',
         progressToolkitMatlab: 'Downloading the MATLAB Agentic Toolkit release…',
@@ -249,6 +260,7 @@ window.__ModuleLoader__.load({
         progressRetry: 'Retry',
         seconds: 's',
         hostRestart: 'The host is still running the previous plugin release; switches are saved in the old format for now. Restart DSH to enable the Simulink groups and the per-toolkit update check.',
+        hostRestartSwitches: 'The host is running the previous plugin release: the new shared watcher and the two catalog master switches take effect after a DSH restart.',
       },
     }
 
@@ -681,6 +693,8 @@ window.__ModuleLoader__.load({
         useWorkspaceFolder: config.useWorkspaceFolder === true,
         initializeMatlabOnStartup: config.initializeMatlabOnStartup === true,
         disableTelemetry: config.disableTelemetry === true,
+        disableMatlabSkills: config.disableMatlabSkills === true,
+        disableSimulinkSkills: config.disableSimulinkSkills === true,
         watchSkills: config.watchSkills !== false,
         toolCallTimeoutMs: config.toolCallTimeoutMs,
         provisionTimeoutMs: config.provisionTimeoutMs,
@@ -997,17 +1011,20 @@ window.__ModuleLoader__.load({
      * save: the section's own required groups stay on, and the last switch in
      * the whole catalog cannot be turned off.
      *
-     * `trailing` is the one global setting that belongs beside a list (the
-     * catalog watcher); it is handed to the first section only.
+     * `enabled` is the module's master switch: when it is off no group of this
+     * toolkit is mounted, so every switch below it reads as off and is disabled.
+     * The master switch is a setting of its own, and the host keeps the stored
+     * group selection while the module is off, so turning it back on restores
+     * exactly what was chosen before.
      */
-    function GroupsSection({ t, view, title, emptyText, groups, editable, selected, onSelected, trailing }) {
+    function GroupsSection({ t, view, setting, title, emptyText, groups, editable, selected, onSelected, enabled, masterLabel, masterEditable, onEnabled }) {
       const sectionIds = groups.map(groupKey)
       const requiredIds = groups.filter(group => group.required === true).map(groupKey)
       const selectedHere = sectionIds.filter(id => selected.has(id))
       const rows = groups.map(group => {
         const required = group.required === true
         const key = groupKey(group)
-        const checked = required || selected.has(key)
+        const checked = enabled && (required || selected.has(key))
         return h('label', {
           key,
           className: 'mp-group',
@@ -1016,9 +1033,9 @@ window.__ModuleLoader__.load({
         h('input', {
           type: 'checkbox',
           checked,
-          disabled: !editable || required,
+          disabled: !editable || !enabled || required,
           onChange: event => {
-            if (required) return
+            if (required || !enabled) return
             const next = new Set(selected)
             if (event.target.checked) next.add(key)
             else next.delete(key)
@@ -1034,12 +1051,12 @@ window.__ModuleLoader__.load({
       // Clearing removes this toolkit's groups only; the other toolkit's
       // selection, and this one's required groups, stay. The click is refused
       // when it would leave the whole catalog empty.
-      const canClear = groups.length > 0 && editable && selectedHere.length > 0
+      const canClear = enabled && groups.length > 0 && editable && selectedHere.length > 0
         && selected.size - selectedHere.length + requiredIds.length > 0
       return h(Section, {
         title,
         view,
-        meta: groups.length === 0 ? null : `${selectedHere.length} / ${groups.length}`,
+        meta: enabled ? (groups.length === 0 ? null : `${selectedHere.length} / ${groups.length}`) : t('moduleOff'),
         actions: [
           h(Button, {
             key: 'all',
@@ -1049,7 +1066,7 @@ window.__ModuleLoader__.load({
               for (const id of sectionIds) next.add(id)
               onSelected(next)
             },
-            disabled: groups.length === 0 || !editable,
+            disabled: !enabled || groups.length === 0 || !editable,
           }, t('selectAll')),
           h(Button, {
             key: 'none',
@@ -1065,6 +1082,17 @@ window.__ModuleLoader__.load({
           }, t('selectNone')),
         ],
       },
+      masterLabel === undefined || masterLabel === null
+        ? null
+        : h(SwitchField, {
+          id: `mp-${view}-enable-${setting}`,
+          label: masterLabel,
+          checked: enabled,
+          // An older Host has no such field: offering a switch its settings
+          // service would refuse is worse than showing it locked.
+          disabled: !editable || masterEditable === false,
+          onChange: value => onEnabled(value),
+        }),
       groups.length === 0
         ? h('p', { className: 'mp-empty' }, emptyText)
         : h('div', { className: 'mp-panel' },
@@ -1073,8 +1101,28 @@ window.__ModuleLoader__.load({
             role: 'group',
             tabIndex: 0,
             'aria-label': title,
-          }, rows)),
-      trailing ?? null)
+          }, rows)))
+    }
+
+    /**
+     * Settings that belong to both catalogs at once.
+     *
+     * The watcher is a property of the skill provider, which owns every mounted
+     * directory in one registration: there is one watcher for all of them, not
+     * one per toolkit. Presenting it once, above the modules, keeps the page
+     * from offering two switches that would only ever mirror each other.
+     */
+    function SkillCatalogSection({ t, view, state, draft, onDraft }) {
+      const editable = state.editable
+      return h(Section, { title: t('skillsTitle'), view },
+        h(SwitchField, {
+          id: `mp-${view}-watch`,
+          label: t('watch'),
+          checked: draft.watchSkills === true,
+          disabled: !editable,
+          onChange: value => onDraft({ ...draft, watchSkills: value }),
+        }),
+        h('p', { className: 'mp-note' }, t('watchNote')))
     }
 
     function MatlabSection({ t, view, state, draft, onDraft }) {
@@ -1486,6 +1534,10 @@ window.__ModuleLoader__.load({
       // A host that predates the Simulink support reports groups without a
       // toolkit kind: its whole catalog is the MATLAB one.
       const kindsKnown = groups.some(group => typeof group.kind === 'string')
+      const hostKnowsCatalogs = Array.isArray(state?.toolkitReleases)
+      // The master switches are new fields: a host that does not report them
+      // cannot store them, so the page locks them instead of letting a save fail.
+      const hostKnowsSwitches = typeof state?.config?.disableMatlabSkills === 'boolean'
       const dirty = draft !== null && state !== null && (
         JSON.stringify(draft) !== JSON.stringify(initialDraft.current)
         || !sameSet(selected, initialSelected))
@@ -1621,7 +1673,8 @@ window.__ModuleLoader__.load({
       // The client is served from the package; the host code is only replaced
       // when the plugin is reloaded. A page loaded between the two shows what
       // the old host can answer and says what a restart adds.
-      Array.isArray(state.toolkitReleases) ? null : h('p', { className: 'mp-note' }, t('hostRestart')),
+      hostKnowsCatalogs ? null : h('p', { className: 'mp-note' }, t('hostRestart')),
+      hostKnowsCatalogs && !hostKnowsSwitches ? h('p', { className: 'mp-note' }, t('hostRestartSwitches')) : null,
       state.editable ? null : h('p', { className: 'mp-note' }, t('readOnly')),
       // The dependency table follows the status line: "what is installed /
       // what is published" belongs next to the state it compares, before the
@@ -1646,45 +1699,54 @@ window.__ModuleLoader__.load({
       // their own switches, so each gets the same template over its own groups;
       // anything the plugin cannot classify keeps a third module instead of
       // being dropped from the page.
+      h(SkillCatalogSection, { t, view, state, draft, onDraft: setDraft }),
       h(GroupsSection, {
         t,
         view,
+        setting: 'matlab',
         title: t('matlabGroupsTitle'),
         emptyText: t('noMatlabToolkit'),
         groups: kindsKnown ? groups.filter(group => group.kind === 'matlab') : groups,
         editable: state.editable,
         selected,
         onSelected: setSelected,
-        trailing: h(SwitchField, {
-          id: `mp-${view}-watch`,
-          label: t('watch'),
-          checked: draft.watchSkills === true,
-          disabled: !state.editable,
-          onChange: value => setDraft({ ...draft, watchSkills: value }),
-        }),
+        enabled: draft.disableMatlabSkills !== true,
+        masterLabel: t('enableMatlabSkills'),
+        masterEditable: hostKnowsSwitches,
+        onEnabled: value => setDraft({ ...draft, disableMatlabSkills: !value }),
       }),
       kindsKnown
         ? h(GroupsSection, {
           t,
           view,
+          setting: 'simulink',
           title: t('simulinkGroupsTitle'),
           emptyText: t('noSimulinkToolkit'),
           groups: groups.filter(group => group.kind === 'simulink'),
           editable: state.editable,
           selected,
           onSelected: setSelected,
+          enabled: draft.disableSimulinkSkills !== true,
+          masterLabel: t('enableSimulinkSkills'),
+          masterEditable: hostKnowsSwitches,
+          onEnabled: value => setDraft({ ...draft, disableSimulinkSkills: !value }),
         })
         : null,
       kindsKnown && groups.some(group => group.kind !== 'matlab' && group.kind !== 'simulink')
         ? h(GroupsSection, {
           t,
           view,
+          setting: 'other',
           title: t('otherGroupsTitle'),
           emptyText: t('noOtherToolkit'),
           groups: groups.filter(group => group.kind !== 'matlab' && group.kind !== 'simulink'),
           editable: state.editable,
           selected,
           onSelected: setSelected,
+          enabled: true,
+          masterLabel: null,
+          masterEditable: true,
+          onEnabled: () => {},
         })
         : null,
       h(MatlabSection, { t, view, state, draft, onDraft: setDraft }),
