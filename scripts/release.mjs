@@ -7,10 +7,11 @@
  * release, not an optional extra: a tag without it points the store at a 404.
  * One release publishes two names for the same bytes —
  * `dsh-plugin-matlab.tgz` for the listed entry and `dsh-matlab.tgz` for the
- * repository-named entry it is moving to — so one command does the whole thing:
- * test, pack, verify the archive's shape, tag, push to both remotes, create the
- * Release, upload both assets, and read both floating URLs back to prove they
- * resolve.
+ * repository-named entry it is moving to — and the same version to npm, which
+ * is what DSH's markets read for the card's version and download count. So one
+ * command does the whole thing: test, pack, verify the archive's shape, publish
+ * to npm, tag, push to both remotes, create the Release, upload both assets,
+ * and read both floating URLs back to prove they resolve.
  *
  * The version is bumped by hand, before this runs: a release script that also
  * decides the number hides the one decision a maintainer should make on
@@ -20,17 +21,21 @@
  * Usage:
  *   node scripts/release.mjs            # release the version in package.json
  *   node scripts/release.mjs --dry-run  # test and pack, touch no remote
+ *   node scripts/release.mjs --npm-check  # print the npm it would use and that identity, then exit
  *
  * Environment:
  *   PNPM           pnpm executable (defaults to `pnpm` on PATH)
  *   GH             gh executable (defaults to `gh` on PATH)
  *   RELEASE_REMOTES  remotes to push the tag to (defaults to `origin gitee`)
+ *   NPM            npm executable (defaults to `npm` on PATH)
+ *   SKIP_NPM       `1` publishes GitHub only and leaves npm at its old version
  */
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Repository root, resolved from this file so the command works from anywhere. */
@@ -57,6 +62,17 @@ export const TARBALL_URL = 'https://github.com/tedcriss/dsh-matlab/releases/late
 
 /** The floating URL of the repository-named asset the entry is moving to. */
 export const CANONICAL_TARBALL_URL = 'https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz'
+
+/**
+ * How long one npm publication may take to show up as `latest`.
+ *
+ * A package name that has never been published comes back first as a
+ * `0.0.0-stage` placeholder — the real version attaches a minute or two later
+ * (measured: 95 seconds) — so the check polls instead of failing on the first
+ * read. Later releases attach immediately and pay one round trip.
+ */
+const NPM_PUBLISH_POLL_MS = 9_000
+const NPM_PUBLISH_POLLS = 20
 
 /**
  * Run one command, inheriting stdio so progress and failures are visible.
@@ -209,6 +225,106 @@ async function keepAssets(packed) {
   return { paths, size }
 }
 
+/**
+ * The npm invocation to use.
+ *
+ * On Windows `npm` is `npm.cmd`, which Node refuses to spawn without a shell
+ * (CVE-2024-27980), and a shell would re-quote arguments this script means as
+ * data. Every portable or official Node ships npm beside itself, so this
+ * prefers running npm's own CLI entry through that Node — the same program
+ * without a shell — and only falls back to the shell form when the running Node
+ * has no npm next to it.
+ * @returns the executable, the arguments that precede the npm subcommand, and
+ *   whether the fallback needs a shell.
+ */
+function npmInvocation() {
+  const configured = process.env.NPM ?? ''
+  if (/\.(?:cjs|mjs|js)$/iu.test(configured)) return { command: process.execPath, prefix: [configured] }
+  if (configured !== '') return { command: configured, prefix: [] }
+  const nodeDirectory = dirname(process.execPath)
+  const candidates = process.platform === 'win32'
+    ? [join(nodeDirectory, 'node_modules', 'npm', 'bin', 'npm-cli.js')]
+    : [join(nodeDirectory, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')]
+  const cli = candidates.find(candidate => existsSync(candidate))
+  if (cli !== undefined) return { command: process.execPath, prefix: [cli] }
+  return {
+    command: process.platform === 'win32' ? 'npm.cmd' : 'npm',
+    prefix: [],
+    shell: process.platform === 'win32',
+  }
+}
+
+/**
+ * Run one npm subcommand.
+ * @param npm - {@link npmInvocation} result.
+ * @param args - arguments after the subcommand.
+ * @param live - stream stdout to this terminal (a publish) instead of capturing it.
+ * @returns the trimmed stdout when captured.
+ */
+function runNpm(npm, args, live = false) {
+  const options = { cwd: ROOT, encoding: 'utf8', stdio: live ? 'inherit' : ['ignore', 'pipe', 'inherit'] }
+  if (npm.shell === true) options.shell = true
+  const output = execFileSync(npm.command, [...npm.prefix, ...args], options)
+  return live ? '' : String(output ?? '').trim()
+}
+
+/** Run one npm subcommand, treating a failure as an unknown answer. */
+function tryNpm(npm, args) {
+  try {
+    return runNpm(npm, args)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Publish the same version to npm.
+ *
+ * DSH's markets read this package: the Desktop community market only offers an
+ * install when npm `latest` resolves to a bundle-declaring package, and the
+ * listed catalog takes the card's version and 30-day download count from it. A
+ * release that skipped this step would leave both surfaces describing the
+ * previous version, which is why it runs before the tag exists and fails loudly
+ * instead of quietly drifting.
+ *
+ * `SKIP_NPM=1` is the explicit opt-out (a machine without credentials, or a
+ * tarball-only hotfix); it prints what stays unsynced.
+ * @param name - package name.
+ * @param version - the version being released.
+ */
+async function publishToNpm(name, version) {
+  if (process.env.SKIP_NPM === '1') {
+    console.log(`SKIP_NPM=1: ${name}@${version} is NOT on npm, so the markets keep the previous version`)
+    return
+  }
+  const npm = npmInvocation()
+  console.log(`publishing ${name}@${version} to npm…`)
+  runNpm(npm, ['publish', '--access', 'public'], true)
+  await confirmNpmLatest(npm, name, version)
+}
+
+/**
+ * Wait until the registry reports this version as `latest`.
+ * @param npm - npm executable.
+ * @param name - package name.
+ * @param version - the version that was just published.
+ */
+async function confirmNpmLatest(npm, name, version) {
+  for (let round = 1; round <= NPM_PUBLISH_POLLS; round += 1) {
+    const latest = tryNpm(npm, ['view', name, 'dist-tags.latest'])
+    if (latest === version) {
+      console.log(`npm: ${name}@${version} is latest`)
+      return
+    }
+    console.log(`  ${String(round)}/${String(NPM_PUBLISH_POLLS)}: npm reports latest=${latest === '' ? 'unknown' : latest}`)
+    await new Promise(resolve => setTimeout(resolve, NPM_PUBLISH_POLL_MS))
+  }
+  throw new Error(
+    `npm never reported ${name}@${version} as latest; `
+    + 'the publication may still be attaching — check `npm view ' + name + ' dist-tags.latest` before retrying the release',
+  )
+}
+
 /** Push the commits and the tag to every configured remote. */
 function push(tag) {
   const remotes = (process.env.RELEASE_REMOTES ?? 'origin gitee').split(/\s+/u).filter(Boolean)
@@ -319,6 +435,17 @@ async function main() {
   const dryRun = process.argv.includes('--dry-run')
   const { name, version } = await readManifest()
   const tag = `v${version}`
+
+  // A preflight for the one step that needs credentials: prints the npm this
+  // run would use, the account behind it, and what `latest` currently says.
+  if (process.argv.includes('--npm-check')) {
+    const npm = npmInvocation()
+    console.log(`npm: ${npm.command} ${npm.prefix.join(' ')}`.trim())
+    console.log(`account: ${tryNpm(npm, ['whoami']) || 'not signed in'}`)
+    console.log(`${name} latest: ${tryNpm(npm, ['view', name, 'dist-tags.latest']) || 'unknown'}`)
+    console.log(`package.json: ${version}`)
+    return
+  }
   const existing = attempt('git', ['rev-parse', '--verify', '--quiet', tag])
   if (existing !== '') throw new Error(`${tag} already exists; bump package.json before releasing`)
   // A dry run is a packaging check, not a release: allow it on a dirty tree so
@@ -337,13 +464,21 @@ async function main() {
     return
   }
 
+  // Before the tag: npm is what both markets read, and a failure here leaves
+  // nothing published on GitHub that would have to be withdrawn.
+  await publishToNpm(name, version)
+
   const previous = previousTag()
   const notes = releaseNotes(version, previous)
   run('git', ['tag', '-a', tag, '-m', `dsh-matlab ${version}`])
   push(tag)
   publish(tag, notes, asset.paths)
   await verifyPublished(tag, asset.paths)
-  console.log(`released ${tag}. Both install URLs resolve:\n  ${TARBALL_URL}\n  ${CANONICAL_TARBALL_URL}`)
+  console.log(
+    `released ${tag}. npm has ${name}@${version}; both install URLs resolve:\n`
+    + `  ${TARBALL_URL}\n  ${CANONICAL_TARBALL_URL}\n`
+    + `  https://www.npmjs.com/package/${name}`,
+  )
 }
 
 await main()

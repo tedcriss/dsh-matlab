@@ -109,6 +109,14 @@ test('declares the DSH releases it supports, so an upgrade refuses only what it 
   assert.equal(engines?.node, '>=22.6')
 })
 
+test('publishes to the public npm registry, which is where the markets read the version from', async () => {
+  const { publishConfig } = await manifest()
+  // The card's version and 30-day download count come from npm, so the intent
+  // has to be in the manifest rather than in whatever `npm publish` defaults to.
+  assert.equal(publishConfig?.access, 'public')
+  assert.equal(publishConfig?.registry, 'https://registry.npmjs.org')
+})
+
 test('the client entry the manifest exports is published', async () => {
   const { dsh, exports, files } = await manifest()
   assert.equal(dsh?.client?.platform, 'web')

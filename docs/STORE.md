@@ -47,6 +47,8 @@ description:
 
 > **本次（1.2.15）唯一的改动是 `tarball` 的资产名**：`dsh-plugin-matlab.tgz` → `dsh-matlab.tgz`。两者在同一个 Release 上字节相同；旧地址继续有效，直到商店条目完全切换。
 
+> **1.2.15 起同名 npm 包也已发布（`dsh-matlab`）。** 目录 feed 会给这条填上 `npm` / `version` / `downloads`（近 30 天下载量，dshmarket 卡片上的 `↓` 就是它），`install` 自动从 tarball 形式切成 `dsh plugin --profile web add dsh-matlab`；`tarball` 字段保留作兜底。发版时 `scripts/release.mjs` 会一并发布到 npm，`SKIP_NPM=1` 可跳过——但市场会停在旧版本。
+
 说明：
 
 - 只有 `description.en` 是必填；`zh` 已有，保持同步。

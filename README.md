@@ -71,6 +71,14 @@ shareMATLABSession()   % 让 DSH 接管你正在用的 MATLAB 会话
 
 > 什么情况下才需要重启：市场提示“热挂载失败，重启后生效”（宿主没有可热挂载的 `include` 插件），或这一行已被 profile 自己的 `cordis.patch.yml` 接管。插件不要求在启动时准备任何东西——MATLAB MCP Server 二进制与工具包都在后台下载，不挡住激活，激活本身只做本地发现与挂载。
 
+同一个版本也发布在 **npm** 上（包名与本仓库同名：`dsh-matlab`）：
+
+```bash
+dsh plugin --profile <profile 名> add dsh-matlab
+```
+
+两个市场都从 npm 读取这件插件：dshmarket 卡片上的版本号与“近 30 天下载量”取自 npm，Desktop 的社区市场只有在 npm `latest` 指向一个声明了 `dsh.bundle` 的包时才给“安装”按钮。npm 包与 Release 资产由同一次发版一起产出（见“开发”），版本始终一致；`engines.dsh` 也在两个渠道里都声明。
+
 商店之外，同一个 Release 包也可以直接装：
 
 ```bash
@@ -475,6 +483,8 @@ node scripts/release.mjs             # 打标签、推 origin+gitee、发 Releas
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）
   - `scripts/release.mjs` — 测试 → `pnpm pack` → 校验包结构 → 打标签 → 推两个远端 → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 回读两个 `latest/download` 地址确认可下载
+    - 发版前可先跑 `node scripts/release.mjs --npm-check`：只打印它会用的 npm、当前登录账号与 npm 上的 `latest`，不发布；
+    - 同一版本随后发布到 npm（`npm publish --access public`），并轮询到 `dist-tags.latest` 指向它再继续——市场读的是 npm，跳步会让卡片停在旧版本；确实只想发 GitHub 时用 `SKIP_NPM=1`。
 
 ## 许可
 

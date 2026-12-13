@@ -300,7 +300,7 @@ tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-mat
 
 ### 4.16 面向 DSH 0.3.0：声明的契约、沿用的字段、不变的那部分
 
-DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Session 投影与状态迁到 `ctx.sessionData`、`sessionActivities` 改名等），本插件一个都没用到；`docs/upgrade-guide/v0.2.3-alpha.4/` 的 22 条与 `v0.3.0-alpha.1/` 的 1 条逐条核对后，没有一条落在本插件触碰的接口上。真正的变化是**声明方式**与**可选字段**，所以这次更新只做四件事：
+DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Session 投影与状态迁到 `ctx.sessionData`、`sessionActivities` 改名等），本插件一个都没用到；`docs/upgrade-guide/v0.2.3-alpha.4/` 的 22 条与 `v0.3.0-alpha.1/` 的 1 条逐条核对后，没有一条落在本插件触碰的接口上。真正的变化是**声明方式**、**可选字段**，以及两个市场改从 npm 取版本与下载量，所以这次更新做五件事：
 
 **1）声明支持的 DSH 版本。** 之前只有 `peerDependencies: "*"`，DSH 要靠“每个 `@deepseek-ai/dsh*` peer 都匹配”才放行；`*` 在 node-semver 里并不匹配预发布版，能装上只是因为依赖是 optional 的、真正的解析在安装范围里。现在 `package.json` 写 `engines.dsh: ">=0.2.3-alpha.4 <0.4.0-0"`：带 `engines.dsh` 时 DSH 只看这一条，peer 全部忽略；上下界都实测过（`0.2.3-alpha.4` 本机、`0.3.0-rc.1` 远端）。上界写 `-0` 是因为 DSH 用 `includePrerelease` 匹配，`<0.4.0` 会把 `0.4.0-rc.1` 也放进来——那不是“兼容 0.3.x”，那是猜。
 
@@ -309,6 +309,8 @@ DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Sess
 **3）路由显式写明访问策略。** `webServer.register` 的 `auth` 默认就是 `required`（没有 peer 的请求在进入 handler 之前就被拒），但默认值不是承诺：现在每条路由都写 `auth: 'required'`。这不是新增检查，而是把“这些路由只服务本 profile 的浏览器页面”从“框架恰好这样”变成“插件自己声明的”。实测：未认证 `GET /plugin/matlab/status` 与 `POST /plugin/matlab/config` 均为 401，带 browser peer 的同一请求为 200。
 
 **4）一次 Release 发两个资产名。** 商店条目要从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz`，而 `releases/latest/download/<name>` 的文件名是照字面取的，迁移期两个地址都必须可下载。`scripts/release.mjs` 打一次包、复制成两个名字、两个都上传、两个都回读哈希；`.github/workflows/release.yml` 在没有既有资产时补同样的两个。
+
+**5）同一版本发布到 npm。** 这不是“多一个渠道”的锦上添花：DSH 的两个市场都从 npm 读这件插件——dshmarket 的卡片版本与近 30 天下载量来自目录 feed，而 feed 只对**已发布到 npm** 的条目取这两个数；Desktop 的社区市场只在 npm `latest` 指向一个声明了 `dsh.bundle` 的包时才给“安装”按钮。所以 `scripts/release.mjs` 在打标签之前先 `npm publish`，并轮询到 `dist-tags.latest` 指向新版本才继续：新包名首次发布会先出现一个 `0.0.0-stage` 占位（实测 95 秒后真版本才挂上），不等就会让市场一直描述上一版。Windows 上 `npm` 是 `npm.cmd`，Node 出于 CVE-2024-27980 拒绝无 shell 地 spawn 它，所以脚本优先用**运行它的那个 node** 旁边的 `npm-cli.js`（同一程序、不经 shell），并保留 `--npm-check` 做发版前自检。
 
 下面这些看起来能“更贴合 0.3.0”，但刻意没做：
 
