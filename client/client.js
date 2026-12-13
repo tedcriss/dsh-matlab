@@ -111,6 +111,10 @@ window.__ModuleLoader__.load({
         serverName: '工具命名空间',
         agentName: 'Agent 名称',
         callTimeout: '调用超时（ms）',
+        toolLoading: '工具加载方式',
+        toolLoadingEager: '全部加载',
+        toolLoadingOnDemand: '按需加载',
+        startupTimeout: '连接预算（ms）',
         downloadTitle: '下载',
         githubProxy: 'GitHub 加速前缀',
         region: '下载区域',
@@ -206,6 +210,10 @@ window.__ModuleLoader__.load({
         serverName: 'Tool namespace',
         agentName: 'Agent name',
         callTimeout: 'Call timeout (ms)',
+        toolLoading: 'Tool loading',
+        toolLoadingEager: 'Load every tool',
+        toolLoadingOnDemand: 'Load on demand',
+        startupTimeout: 'Connect budget (ms)',
         downloadTitle: 'Downloads',
         githubProxy: 'GitHub acceleration prefix',
         region: 'Download region',
@@ -245,6 +253,7 @@ window.__ModuleLoader__.load({
       serverName: 'matlab',
       agentName: 'DeepSeek',
       toolCallTimeoutMs: '600000',
+      startupTimeoutMs: '0',
       githubProxy: 'https://gh-proxy.com',
       provisionTimeoutMs: '300000',
       provisionWaitMs: '0',
@@ -650,6 +659,8 @@ window.__ModuleLoader__.load({
         mcpServerPath: config.mcpServerPath ?? '',
         serverName: config.serverName,
         agentName: config.agentName ?? 'DeepSeek',
+        toolLoading: config.toolLoading === 'on-demand' ? 'on-demand' : 'eager',
+        startupTimeoutMs: config.startupTimeoutMs ?? 0,
         githubProxy: config.githubProxy ?? '',
         displayMode: config.displayMode,
         sessionMode: config.sessionMode,
@@ -683,7 +694,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The number fields the form writes, with the smallest value each accepts. */
-    const NUMBER_FIELDS = { toolCallTimeoutMs: 1, provisionTimeoutMs: 1, provisionWaitMs: 0 }
+    const NUMBER_FIELDS = { toolCallTimeoutMs: 1, startupTimeoutMs: 0, provisionTimeoutMs: 1, provisionWaitMs: 0 }
 
     /**
      * Whether a number box holds something the form cannot save.
@@ -1089,6 +1100,18 @@ window.__ModuleLoader__.load({
       const editable = state.editable
       const id = name => `mp-${view}-${name}`
       return h(Section, { title: t('serverTitle'), view },
+        h(GroupField, { id: id('tool-loading'), label: t('toolLoading') },
+          h(Segmented, {
+            id: id('tool-loading'),
+            label: t('toolLoading'),
+            value: draft.toolLoading,
+            disabled: !editable,
+            onChange: value => onDraft({ ...draft, toolLoading: value }),
+            options: [
+              { value: 'eager', label: t('toolLoadingEager') },
+              { value: 'on-demand', label: t('toolLoadingOnDemand') },
+            ],
+          })),
         h(Field, { id: id('server-path'), label: t('mcpServerPath') },
           h(TextInput, {
             id: id('server-path'),
@@ -1122,6 +1145,16 @@ window.__ModuleLoader__.load({
             disabled: !editable,
             placeholder: PLACEHOLDERS.toolCallTimeoutMs,
             onChange: value => onDraft({ ...draft, toolCallTimeoutMs: value }),
+          })),
+        h(Field, { id: id('startup-timeout'), label: t('startupTimeout') },
+          h(TextInput, {
+            id: id('startup-timeout'),
+            numeric: true,
+            invalid: numberInvalid(draft.startupTimeoutMs, 0),
+            value: draft.startupTimeoutMs,
+            disabled: !editable,
+            placeholder: PLACEHOLDERS.startupTimeoutMs,
+            onChange: value => onDraft({ ...draft, startupTimeoutMs: value }),
           })))
     }
 

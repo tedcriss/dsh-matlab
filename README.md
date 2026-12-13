@@ -40,7 +40,7 @@ MathWorks 侧       │                                                         
 | MATLAB R2021a 或更新 | 需已在系统上安装；插件按 环境变量 → `PATH` → 注册表 → 安装目录 自动找 |
 | MATLAB MCP Server | v0.16.0 起验证；二进制与工具包都由插件装在 `$DSH_HOME/matlab`，缺失时自动下载；下载的二进制按 GitHub 公布的 `sha256` 校验，不一致拒绝安装 |
 | MATLAB Agentic Toolkit | 由插件把最新 Release 的源码包解压到 `$DSH_HOME/matlab/toolkits`（不读取 `~/.matlab/agentic-toolkits`，不 clone 仓库） |
-| DSH | 需要 profile 中已组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
+| DSH | **0.2.3-alpha.4 至 0.3.x**（`package.json` 的 `engines.dsh` 声明为 `>=0.2.3-alpha.4 <0.4.0-0`，已按 0.3.0 的插件契约核对）；profile 中需组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
 
 依赖只属于插件自己：`$DSH_HOME/matlab` 是唯一的存放位置。机器上 `~/.matlab/agentic-toolkits` 里的副本（MathWorks 安装器装的）**不会被读取或复用**，所以同一个 MATLAB 不会在 DSH 里出现两份版本不一致的二进制或技能。
 
@@ -65,7 +65,9 @@ shareMATLABSession()   % 让 DSH 接管你正在用的 MATLAB 会话
 ## 安装
 
 商店里点“安装”即可。条目指向本仓库 Release 上的预构建包
-`https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz`，pnpm 只下载这一个约 100 KB 的 `.tgz`，不再克隆整个仓库、也不跑任何构建脚本。市场装好后会把 `matlab-agentic` 这一行挂进当前 composition，**通常不需要重启 DSH**：刷新页面就能在 **设置 → MATLAB** 看到这一页，`mcp__matlab__*` 工具与技能同时可用。
+`https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz`，pnpm 只下载这一个约 100 KB 的 `.tgz`，不再克隆整个仓库、也不跑任何构建脚本。市场装好后会把 `matlab-agentic` 这一行挂进当前 composition，**通常不需要重启 DSH**：刷新页面就能在 **设置 → MATLAB** 看到这一页，`mcp__matlab__*` 工具与技能同时可用。
+
+> 每个 Release 同时发布同一份字节的两个资产名：仓库同名的 `dsh-matlab.tgz`（新的商店地址）与历史沿用名 `dsh-plugin-matlab.tgz`（已上架条目仍在用的地址）。两者可互换，内容完全相同；旧名会保留到切换结束。
 
 > 什么情况下才需要重启：市场提示“热挂载失败，重启后生效”（宿主没有可热挂载的 `include` 插件），或这一行已被 profile 自己的 `cordis.patch.yml` 接管。插件不要求在启动时准备任何东西——MATLAB MCP Server 二进制与工具包都在后台下载，不挡住激活，激活本身只做本地发现与挂载。
 
@@ -73,7 +75,7 @@ shareMATLABSession()   % 让 DSH 接管你正在用的 MATLAB 会话
 
 ```bash
 cd <profile 目录>          # 例如 ~/.dsh/profiles/desktop
-pnpm add https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz
+pnpm add https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz
 ```
 
 包里的 `dsh.bundle` 与 `cordis.patch.yml` 会插入 `matlab-agentic` 这一行；包的 `files` 只含运行期文件（`lib`、`client`、`locale`、`icon.svg`、`cordis.patch.yml`），所以升级要替换的内容很少。
@@ -104,7 +106,7 @@ pnpm add file:/path/to/dsh-matlab
 
 ```yaml
 # profile 的 package.json
-"dependencies": { "dsh-matlab": "https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz" }
+"dependencies": { "dsh-matlab": "https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz" }
 ```
 
 再 `pnpm install`，效果同上。
@@ -134,6 +136,8 @@ pnpm add file:/path/to/dsh-matlab
 | `initializeMatlabOnStartup` | `false` | 为 `true` 时 MCP 服务一启动就拉起 MATLAB |
 | `disableTelemetry` | `true` | 透传 `--disable-telemetry=true`；默认关闭遥测 |
 | `mcpServerPath` | 自动 | 指定 `matlab-mcp-server` 可执行文件；留空则发现或下载 |
+| `toolLoading` | `eager` | MCP 工具如何进入工具表：`eager` 全部注册（默认）；`on-demand` 只在提示词里列出工具名，模型用 `mcp__matlab__load_tools` 按需加载 |
+| `startupTimeoutMs` | `0` | 一次连接尝试（含工具发现）的预算；`0` 表示不设整体超时——`initializeMatlabOnStartup` 打开时首次拉起 MATLAB 可能很久 |
 | `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 工具包的最新 Release |
 | `githubProxy` | 空（沿用 DSH） | GitHub 加速前缀，例如 `https://gh-proxy.com`；留空则沿用 DSH 已配置的加速（`DSHM_GITHUB_PROXY`，或 DSH 市场“GitHub 加速”里的自定义前缀） |
 | `downloadRegion` | `auto` | `auto` 跟随 DSH 市场选定的区域；`china` 强制中国区线路；`global` 直连。见下文“首次下载” |
@@ -151,7 +155,7 @@ pnpm add file:/path/to/dsh-matlab
 
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
-- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能组开关**（可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（可执行文件路径、命名空间、调用超时）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待、监视工具包）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
+- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能组开关**（可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待、监视工具包）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
 - **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；可以关掉（后台继续），失败可重试。它只是提示，不挡住应用。
 
 设置保存后**立即生效**：页面通过 DSH 的 `settings` 服务写入 profile 补丁，DSH 把 volatile 变更提交给运行中的插件，插件收到 `loader/volatile-update` 后重新挂载受影响的部分（技能目录、MCP 桥）。直接在 `cordis.patch.yml` 里改这些字段效果相同。
@@ -442,7 +446,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 改了设置但技能没变 | 看日志有没有 `settings applied`；若仍在 `provisioning`，等后台准备完成后会自动重挂 |
 | 安装时 pnpm 提示缺少 peer `@deepseek-ai/*` | 预期行为：这些包由 DSH 运行时的安装范围提供，不需要装进 profile |
 | 商店安装报“Windows 不允许替换正在被打开的文件”（点名 `dsh-matlab`） | pnpm 想整目录替换旧版本，而 Windows 拒绝改名手里有句柄的目录。插件包内没有原生模块、没有安装期脚本，运行的二进制与工具包都在 `$DSH_HOME/matlab`，所以被占用的是**旧包的目录**而不是本插件正在用的数据：完全退出 DSH（不是刷新页面）后重装一次即可；市场已把 `package.json` / `pnpm-lock.yaml` 恢复成操作前状态，失败不会把旧版本弄坏。新版走 Release 包安装，要替换的内容只有约 100 KB、几十个文件，撞上查毒/索引扫描的窗口也随之变小 |
-| 商店安装很慢或卡在下载 | 1.2.0 起商店装的是 Release 上的 `dsh-plugin-matlab.tgz`，不再克隆仓库；若仍然慢，看日志 `route probe: …` 一行，插件会先量一遍可用线路再下载。国内可把市场下载区域设为“中国区”，或把 `githubProxy` 写成多个前缀（逗号分隔），由插件挑最快的一条 |
+| 商店安装很慢或卡在下载 | 1.2.0 起商店装的是 Release 上的预构建 `.tgz`，不再克隆仓库；若仍然慢，看日志 `route probe: …` 一行，插件会先量一遍可用线路再下载。国内可把市场下载区域设为“中国区”，或把 `githubProxy` 写成多个前缀（逗号分隔），由插件挑最快的一条 |
 | 安装/升级后要重启吗 | 不需要。市场会热挂载 `matlab-agentic` 这一行，刷新页面即可；只有市场提示“热挂载失败，重启后生效”时才重启一次 |
 
 ## 开发
@@ -470,7 +474,7 @@ node scripts/release.mjs             # 打标签、推 origin+gitee、发 Releas
   - `lib/args.js` — 把设置翻译成 MATLAB MCP Server 官方参数（含 `existing` 模式的互斥规则）
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）
-  - `scripts/release.mjs` — 测试 → `pnpm pack` → 校验包结构 → 打标签 → 推两个远端 → 建 Release 并上传 `dsh-plugin-matlab.tgz` → 回读 `latest/download` 确认可下载
+  - `scripts/release.mjs` — 测试 → `pnpm pack` → 校验包结构 → 打标签 → 推两个远端 → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 回读两个 `latest/download` 地址确认可下载
 
 ## 许可
 

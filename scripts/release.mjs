@@ -3,12 +3,14 @@
  * Publish one release of this plugin.
  *
  * The store installs the plugin from a prebuilt tarball attached to a GitHub
- * Release (`releases/latest/download/dsh-plugin-matlab.tgz`), not from the
- * repository source. That makes the asset part of the release, not an optional
- * extra: a tag without it points the store at a 404. So one command does the
- * whole thing — test, pack, verify the archive's shape, tag, push to both
- * remotes, create the Release, upload the asset, and read the floating URL back
- * to prove it resolves.
+ * Release, not from the repository source. That makes the asset part of the
+ * release, not an optional extra: a tag without it points the store at a 404.
+ * One release publishes two names for the same bytes —
+ * `dsh-plugin-matlab.tgz` for the listed entry and `dsh-matlab.tgz` for the
+ * repository-named entry it is moving to — so one command does the whole thing:
+ * test, pack, verify the archive's shape, tag, push to both remotes, create the
+ * Release, upload both assets, and read both floating URLs back to prove they
+ * resolve.
  *
  * The version is bumped by hand, before this runs: a release script that also
  * decides the number hides the one decision a maintainer should make on
@@ -27,7 +29,7 @@
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -35,8 +37,16 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 /** Where the packed `package/` tarball is written. */
 const DIST = join(ROOT, 'dist')
-/** The asset name the store entry points at; it must carry no version. */
-const ASSET = 'dsh-plugin-matlab.tgz'
+/**
+ * The asset names one release publishes. Both carry the same bytes: the
+ * historical `dsh-plugin-matlab.tgz` keeps the already-listed store entry
+ * installable, while `dsh-matlab.tgz` matches the package and repository name
+ * the entry is moving to. Neither may carry a version, because
+ * `releases/latest/download/<name>` takes the last segment literally.
+ */
+const ASSETS = ['dsh-plugin-matlab.tgz', 'dsh-matlab.tgz']
+/** The asset the currently listed store entry points at. */
+const ASSET = ASSETS[0]
 /** Files a store install cannot work without. */
 const REQUIRED = ['package/package.json', 'package/lib/index.js', 'package/client/client.js', 'package/cordis.patch.yml']
 /** A package this close to 60 KB is not this plugin; a bigger one means the trim regressed. */
@@ -44,6 +54,9 @@ const MAX_TARBALL_BYTES = 512 * 1024
 
 /** The floating URL a market entry uses; version-free by contract. */
 export const TARBALL_URL = 'https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz'
+
+/** The floating URL of the repository-named asset the entry is moving to. */
+export const CANONICAL_TARBALL_URL = 'https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz'
 
 /**
  * Run one command, inheriting stdio so progress and failures are visible.
@@ -118,6 +131,7 @@ function releaseNotes(version, previous) {
     '',
     'Install (store and CLI):',
     TARBALL_URL,
+    CANONICAL_TARBALL_URL,
     '',
     subjects === '' ? '- release' : subjects,
   ].join('\n')
@@ -170,14 +184,29 @@ async function verifyArchive(tarball) {
   return files
 }
 
-/** Rename to the version-free asset name, and report its size. */
-async function renameAsset(packed) {
-  const target = join(DIST, ASSET)
-  const { rename } = await import('node:fs/promises')
-  await rename(packed, target)
-  const size = (await stat(target)).size
-  if (size > MAX_TARBALL_BYTES) throw new Error(`${ASSET} is ${String(size)} bytes, above the ${String(MAX_TARBALL_BYTES)}-byte ceiling`)
-  return { path: target, size }
+/**
+ * Publish the packed archive under every version-free asset name.
+ *
+ * Both names must hold the same bytes: a store entry installs whichever name it
+ * points at, and the two channels have to deliver one identical plugin. The pack
+ * happens once — a second `npm pack` would differ in tar metadata — so the extra
+ * name is a copy.
+ * @param packed - the tarball this run tested.
+ * @returns every asset path and the shared size.
+ */
+async function keepAssets(packed) {
+  const paths = []
+  for (const [index, name] of ASSETS.entries()) {
+    const target = join(DIST, name)
+    if (index === 0) await rename(packed, target)
+    else await copyFile(paths[0], target)
+    paths.push(target)
+  }
+  const size = (await stat(paths[0])).size
+  if (size > MAX_TARBALL_BYTES) {
+    throw new Error(`${ASSET} is ${String(size)} bytes, above the ${String(MAX_TARBALL_BYTES)}-byte ceiling`)
+  }
+  return { paths, size }
 }
 
 /** Push the commits and the tag to every configured remote. */
@@ -193,16 +222,18 @@ function push(tag) {
   return remotes
 }
 
-/** Create or refresh the GitHub Release and its tarball asset. */
-function publish(tag, notes, assetPath) {
+/** Create or refresh the GitHub Release and its tarball assets. */
+function publish(tag, notes, assetPaths) {
   const gh = process.env.GH ?? 'gh'
   const exists = attempt(gh, ['release', 'view', tag]) !== ''
   if (!exists) {
     console.log(`creating the ${tag} release…`)
     runLive(gh, ['release', 'create', tag, '--title', tag, '--latest', '--notes', notes])
   }
-  console.log(`uploading ${ASSET} to ${tag}…`)
-  runLive(gh, ['release', 'upload', tag, assetPath, '--clobber'])
+  for (const assetPath of assetPaths) {
+    console.log(`uploading ${assetPath.slice(DIST.length + 1)} to ${tag}…`)
+    runLive(gh, ['release', 'upload', tag, assetPath, '--clobber'])
+  }
   return exists
 }
 
@@ -229,7 +260,7 @@ async function remoteDigest(url, attemptLabel) {
 }
 
 /**
- * Prove the release is installable the way the store installs it.
+ * Prove one published asset reads back as the archive this run tested.
  *
  * Two reads, both compared with the local archive: the pinned URL proves the
  * upload, and the floating URL proves the entry's `releases/latest/download/...`
@@ -237,36 +268,51 @@ async function remoteDigest(url, attemptLabel) {
  * Release by minutes; a mismatch is reported as what it is — a URL still serving
  * the previous release — instead of a successful release with the wrong bytes.
  * @param tag - release tag.
- * @param assetPath - local archive that was uploaded.
+ * @param name - asset name as the store spells it.
+ * @param local - digest and size of the archive that was uploaded.
  */
-async function verifyPublished(tag, assetPath) {
-  const local = { digest: await fileDigest(assetPath), bytes: (await stat(assetPath)).size }
-  const pinned = `https://github.com/tedcriss/dsh-matlab/releases/download/${tag}/${ASSET}`
+async function verifyAsset(tag, name, local) {
+  const pinned = `https://github.com/tedcriss/dsh-matlab/releases/download/${tag}/${name}`
   console.log(`reading back ${pinned}…`)
   const uploaded = await remoteDigest(pinned, pinned)
   if (uploaded.digest !== local.digest) {
-    throw new Error(`the uploaded asset hashes to ${uploaded.digest}, the local archive to ${local.digest}`)
+    throw new Error(`${name} hashes to ${uploaded.digest}, the local archive to ${local.digest}`)
   }
-  console.log(`uploaded ${String(uploaded.bytes)} bytes (sha256 ${uploaded.digest})`)
+  console.log(`${name}: uploaded ${String(uploaded.bytes)} bytes (sha256 ${uploaded.digest})`)
 
-  console.log(`waiting for ${TARBALL_URL} to serve that archive…`)
+  const floating = `https://github.com/tedcriss/dsh-matlab/releases/latest/download/${name}`
+  console.log(`waiting for ${floating} to serve that archive…`)
   let last = uploaded
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try {
-      last = await remoteDigest(TARBALL_URL, TARBALL_URL)
+      last = await remoteDigest(floating, floating)
     } catch (cause) {
       console.log(`  attempt ${String(attempt + 1)}: ${cause instanceof Error ? cause.message : String(cause)}`)
     }
     if (last.digest === local.digest) {
-      console.log(`floating URL serves ${String(last.bytes)} bytes (sha256 ${last.digest})`)
+      console.log(`${name}: floating URL serves ${String(last.bytes)} bytes (sha256 ${last.digest})`)
       return
     }
     await new Promise(resolve => setTimeout(resolve, 3_000))
   }
   throw new Error(
-    `${TARBALL_URL} still serves ${String(last.bytes)} bytes (sha256 ${last.digest}); `
+    `${floating} still serves ${String(last.bytes)} bytes (sha256 ${last.digest}); `
     + `the release asset itself is correct, so retry the read once GitHub's CDN catches up`,
   )
+}
+
+/**
+ * Prove every published asset resolves the way its install channel installs it.
+ * @param tag - release tag.
+ * @param assetPaths - local archives that were uploaded, in {@link ASSETS} order.
+ */
+async function verifyPublished(tag, assetPaths) {
+  const local = { digest: await fileDigest(assetPaths[0]), bytes: (await stat(assetPaths[0])).size }
+  for (const [index, name] of ASSETS.entries()) {
+    const digest = await fileDigest(assetPaths[index])
+    if (digest !== local.digest) throw new Error(`${name} was packed from different bytes than ${ASSET}`)
+    await verifyAsset(tag, name, local)
+  }
 }
 
 async function main() {
@@ -283,8 +329,8 @@ async function main() {
   const packed = await pack(name, version)
   const files = await verifyArchive(packed)
   console.log(`archive: ${String(files.length)} file(s)`)
-  const asset = await renameAsset(packed)
-  console.log(`asset: ${asset.path} (${String(Math.round(asset.size / 1024))} KB)`)
+  const asset = await keepAssets(packed)
+  console.log(`assets: ${ASSETS.join(', ')} (${String(Math.round(asset.size / 1024))} KB each)`)
 
   if (dryRun) {
     console.log('dry run: no tag, no push, no release')
@@ -295,9 +341,9 @@ async function main() {
   const notes = releaseNotes(version, previous)
   run('git', ['tag', '-a', tag, '-m', `dsh-matlab ${version}`])
   push(tag)
-  publish(tag, notes, asset.path)
-  await verifyPublished(tag, asset.path)
-  console.log(`released ${tag}. The store entry points at ${TARBALL_URL}`)
+  publish(tag, notes, asset.paths)
+  await verifyPublished(tag, asset.paths)
+  console.log(`released ${tag}. Both install URLs resolve:\n  ${TARBALL_URL}\n  ${CANONICAL_TARBALL_URL}`)
 }
 
 await main()

@@ -14,6 +14,7 @@
 | [#14507](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/14507) | 已关闭（未合并，原样重交为 [#14606](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/14606)） | 按作者要求换成更短的描述：官方技能包 + 原生 MCP 连接器、MATLAB R2021a+、设置页技能组开关、官方仓库来源。保留了作者给出的“触发率 90% 以上”与“完全规范化”表述；这两句没有代码或公开基准支撑，评审可能要求可核实来源 | 该 PR 提交后先被关闭、又重开，重开后的 PR 一直没进评审队列；按作者要求关掉它，在新分支上原样重交（条目内容一字未改） |
 | [#14606](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/14606) | 已合并，但改动被覆盖 | 与 #14507 完全相同的改动；2026-11-12T17:39Z 由 fkysly 合并，无评审意见 | 合并 4 分钟后维护者的批量提交 [`49e787f9`](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/commit/49e787f9)（"Describe merged entries by what they do and disclose defaults (round 1, update batch)"）把两行描述改回长版本，线上条目因此没有保留短描述 |
 | [#15729](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/15729) | 待评审 | 与 #14606 逐字相同的两行短描述（同一目标 blob `c151541`），从 `main`（`af6a618`）新开分支 `update/tedcriss-dsh-matlab-entry` 提交；标题与正文按“一次新修改”重写，不提历史 PR | 条目内容不变，仍是 §2 的短描述；维护者 11-12、11-16 仍在做“补全描述与默认行为”的批量改写，若这次又被改回，应先与维护者确认编辑口径，而不是反复重交 |
+| 本次（v1.2.15） | 待提交 | 只改 `tarball:` 一行：资产名从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz` | §2 的条目；插件从 1.2.15 起**同时发布两个资产名**，所以新旧两个地址都能装，切换不会中断 |
 
 没有未处理的 inline review / review 意见：上表已合并/已关闭 PR 的 `reviews` 与 `pulls/*/comments` 都是空的，反馈都在合并说明与关闭说明里，已逐条对应到上表；#15729 刚提交，尚无评审。
 
@@ -37,18 +38,20 @@
 url: https://github.com/tedcriss/dsh-matlab
 name: tedcriss/dsh-matlab
 category: tools
-tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz
+tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz
 description:
   en: 'Connector for MathWorks'' official MATLAB Agentic Toolkit skills and the MATLAB MCP Server. Requires a local MATLAB R2021a or later. Skill groups can be enabled individually on the settings page. The toolkit is provided by MathWorks'' official repository https://github.com/matlab/matlab-agentic-toolkit; the trigger rate for MATLAB-related operations is over 90%, and it calls the native MCP server, so your AI works in a fully standardized way.'
   zh: 'MathWorks 官方 MATLAB Agentic Toolkit 技能包 + MATLAB MCP Server 连接器。要求本机版本为 MATLAB R2021a 及以上。支持在设置页自定义开启技能组。该技能包由 MathWorks 官方仓库 https://github.com/matlab/matlab-agentic-toolkit 提供，MATLAB 相关操作触发率达到 90% 以上，可以调用原生 MCP 服务器，让你的 AI 完全规范化工作。'
 ```
 
+> **本次（1.2.15）唯一的改动是 `tarball` 的资产名**：`dsh-plugin-matlab.tgz` → `dsh-matlab.tgz`。两者在同一个 Release 上字节相同；旧地址继续有效，直到商店条目完全切换。
+
 说明：
 
 - 只有 `description.en` 是必填；`zh` 已有，保持同步。
 - `name` 保持 `owner/repo`：这是 #14195 关闭说明里明确的格式要求，**不要**改成 `MATLAB Agentic Toolkit` 这类显示名；想要更直观的链接文字只能走仓库改名流程。
-- **`tarball` 的资产名必须不带版本号。** 商店规范要求 GitHub Release 托管的 `https` `.tgz`；`releases/latest/download/<文件名>` 只在请求时解析 `latest`，文件名是照字面取的。带版本号的名字在下一个 Release 就会 404。本仓库的 `scripts/release.mjs` 与 `.github/workflows/release.yml` 都把资产固定命名为 `dsh-plugin-matlab.tgz`，就是为了这一条。
-- 这个 URL 形态也是 DSH 市场识别“可随 Release 更新”的唯一形态：它读 `raw.githubusercontent.com/tedcriss/dsh-matlab/<tag>/package.json` 核对版本，再把下一次安装指向 `releases/download/<tag>/dsh-plugin-matlab.tgz`。换成 `download/vX.Y.Z/` 也能装，但会失去自动更新。
+- **`tarball` 的资产名必须不带版本号。** 商店规范要求 GitHub Release 托管的 `https` `.tgz`；`releases/latest/download/<文件名>` 只在请求时解析 `latest`，文件名是照字面取的。带版本号的名字在下一个 Release 就会 404。本仓库的 `scripts/release.mjs` 与 `.github/workflows/release.yml` 每次都发布 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz` 两个名字、同一份字节，就是为了这一条，以及从旧地址平滑迁移。
+- 这个 URL 形态也是 DSH 市场识别“可随 Release 更新”的唯一形态：它读 `raw.githubusercontent.com/tedcriss/dsh-matlab/<tag>/package.json` 核对版本，再把下一次安装指向 `releases/download/<tag>/dsh-matlab.tgz`。换成 `download/vX.Y.Z/` 也能装，但会失去自动更新。
 - 描述按作者要求改成了短版本。能对上代码的是：插件不实现 MATLAB 能力（只挂载 MathWorks 的 MCP Server 与技能目录）；“设置页自定义开启技能组”对应设置页的 24 个技能组开关；“官方仓库提供”对应工具包默认取自 `matlab/matlab-agentic-toolkit` 的 Release。**“触发率 90% 以上”与“完全规范化”没有代码或公开基准支撑**，是作者的表述；#15729 评审若追问，应改成可核实说法（例如“交给原生 MCP 服务器执行”“按 MathWorks 的工具与技能规范工作”）。
 - 不加 `icon:`：商店回退到作者头像，`icon.svg` 仍是插件自己的图标。
 - 不加 `npm:`：没有 npm 包，这一项也不允许手写；`tarball` 已覆盖“预构建安装”。
@@ -73,10 +76,10 @@ description:
 
 ## 4. PR 标题与正文
 
-标题：
+标题（只换资产名，其余字段一字不动）：
 
 ```text
-Update tedcriss/dsh-matlab: describe what the plugin adds
+Update tedcriss/dsh-matlab: point the tarball at the repository-named asset
 ```
 
 正文：
@@ -86,21 +89,20 @@ Update tedcriss/dsh-matlab: describe what the plugin adds
 
 `tedcriss/dsh-matlab` (first listed in #13361) — one file, my own entry.
 
-The entry now describes what the plugin gives the user:
+The plugin now publishes its release asset under its repository name, so the
+entry's `tarball` moves to the new name:
 
-- MathWorks' official MATLAB Agentic Toolkit skills plus the MATLAB MCP Server connector;
-- runs with a local MATLAB R2021a or later;
-- every skill group can be turned on or off on the MATLAB settings page;
-- the skills come from MathWorks' official repository
-  (https://github.com/matlab/matlab-agentic-toolkit);
-- it calls the native MCP server, and MATLAB-related work triggers the skills
-  over 90% of the time, so the agent's MATLAB work follows MathWorks' own tool
-  and skill specifications.
+```
+- tarball: .../releases/latest/download/dsh-plugin-matlab.tgz
++ tarball: .../releases/latest/download/dsh-matlab.tgz
+```
 
-`url`, `name`, `category` and `tarball` are unchanged. The install details that
-moved out of the listing (prebuilt release archive, live mount, `autoProvision`,
-SHA-256 verification, telemetry default) are unchanged in the plugin and stay
-documented in the README.
+Release v1.2.15 attaches **both names with identical bytes**
+(`dsh-matlab.tgz` and the historical `dsh-plugin-matlab.tgz`), so the currently
+listed URL keeps resolving while entries move over; nothing breaks for anyone
+installing during the switch.
+
+`url`, `name`, `category` and both descriptions are unchanged.
 
 ## Checklist
 
@@ -108,8 +110,9 @@ documented in the README.
 - [x] `package.json` still declares `dsh.bundle`
 - [x] Repo is older than 1 day
 - [x] `category: tools` is the right fit
-- [x] Description states what the plugin does, no superlatives
 - [x] Repo has the `dsh-plugin` topic
+- [x] `tarball` is an `https` GitHub Release asset ending in `.tgz`, with a
+  version-free file name, and it resolves today
 ```
 
 ## 提交前自查
@@ -119,32 +122,33 @@ documented in the README.
 3. `screenshots.json` 指向的文件确实在 `main` 上，且首图排在第一位（`assets/cover.png`、`assets/settings.png`）；
 4. PR 只改 `data/plugins/tedcriss__dsh-matlab.yml` 一个文件，不动别人的条目与生成的 README；
 5. `tarball` 指向的资产在最新 Release 上确实存在，且直连可下载：
-   `curl -sIL "https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz?cb=1" | head -1`；
+   `curl -sIL "https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz?cb=1" | head -1`
+   （旧名 `dsh-plugin-matlab.tgz` 同一 Release 上也有，切换期两条都能装）；
 6. 描述与代码一致：短描述里的“设置页自定义开启技能组”对应 24 个技能组开关、“官方仓库提供”对应默认取自 `matlab/matlab-agentic-toolkit` 的 Release、“调用原生 MCP 服务器”对应 MCP 工具直连；“触发率 90% 以上”与“完全规范化”是作者表述，无公开基准；
 7. `name` 仍是 `owner/repo`（#14195 的关闭说明）；
 8. 条目里没有 `npm:`/`icon:` 这类不允许手写或会引入不可担保外链的字段。
 
-#15729 的条目内容与 #14606 合并时的目标 blob（`c151541`）逐字相同，那份内容已跑过商店自己的校验器（`scripts/lib/entries.mjs` 的 `readEntries` + `validateEntries`）：**0 个问题**，`tarballProblem()` 返回 `null`。
+#15729 的条目内容与 #14606 合并时的目标 blob（`c151541`）逐字相同，那份内容已跑过商店自己的校验器（`scripts/lib/entries.mjs` 的 `readEntries` + `validateEntries`）：**0 个问题**，`tarballProblem()` 返回 `null`。本次只换 `tarball` 的文件名，域名、`/releases/` 段与 `.tgz` 后缀都不变，仍然满足同一套校验。
 
-## 5. 审核后的提交方式
+## 5. 提交方式
 
-三种等价方式，任选其一：
-
-**A. 应用现成的 patch（推荐）**——[docs/store-pr.patch](store-pr.patch) 是基于商店 `main` `af6a618` 的一个提交（提交 `9e49a7a`），标题、正文与条目改动都在里面，`git apply --check` 已验证可干净应用：
+商店的条目已经存在（`data/plugins/tedcriss__dsh-matlab.yml`），所以这是一次**修改**，只需要改一行：
 
 ```bash
 git clone git@github.com:awesome-dsh-plugin/awesome-dsh-plugin.git
 cd awesome-dsh-plugin
-git checkout -b update/tedcriss-dsh-matlab-entry
-git am /path/to/dsh-matlab/docs/store-pr.patch
-git push <你的 fork> HEAD:update/tedcriss-dsh-matlab-entry
+git fetch origin main && git checkout -b update/tedcriss-dsh-matlab-tarball origin/main
+# 只把 data/plugins/tedcriss__dsh-matlab.yml 的 tarball: 换成 §2 的 dsh-matlab.tgz
+npm ci && node scripts/generate-readme.mjs   # 与商店 CI 同一套条目校验；README 不要提交
+git add data/plugins/tedcriss__dsh-matlab.yml
+git commit -m "Update tedcriss/dsh-matlab: point the tarball at the repository-named asset"
+git push <你的 fork> HEAD:update/tedcriss-dsh-matlab-tarball
 gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin --base main \
-  --head <你的 fork>:update/tedcriss-dsh-matlab-entry --fill
+  --head <你的 fork>:update/tedcriss-dsh-matlab-tarball \
+  --title "Update tedcriss/dsh-matlab: point the tarball at the repository-named asset" \
+  --body-file <(sed -n '/^```markdown$/,/^```$/p' docs/STORE.md)
 ```
 
-`--fill` 会直接用这个提交的标题与正文，不再需要另写。若 `main` 已经前进导致补丁冲突，先 `git pull --rebase`，再用 `git am -3` 应用。
-
-**B. 直接复制文件**——[docs/store-entry.yml](store-entry.yml) 就是 `data/plugins/tedcriss__dsh-matlab.yml` 的完整内容；GitHub 网页编辑器粘贴即可。
-
-**C. 手工改两个字段**——沿用线上条目，只改 `description.en` / `description.zh`（内容见 §2），其余字段不动。
-
+- 只改一个文件、只改一行；**不要**手工编辑两个 README（合并后 `sync-readme.yml` 会重新生成），也**不要**顺手改描述——本次没有动描述，改了反而会让评审去核对无关的措辞；
+- 分支从**上游** `main` 新开（fork 的 `main` 可能落后），否则 gate 的 stale-fork 检查会失败；
+- 商店 CI 不下载也不解包提交里的 tarball，只检查 URL 的形状（`https`、GitHub 域、含 `/releases/`、以 `.tgz` 结尾），所以 §“提交前自查”第 5 条要自己跑一遍。

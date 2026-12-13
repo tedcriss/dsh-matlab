@@ -271,10 +271,12 @@ DSH 的 `@deepseek-ai/dsh-mcp-client` 把 `{ name: "dsh-mcp-client", version: "0
 商店里的 `url:` 是仓库，市场会先把仓库当成 `github:` 源：pnpm 解析 ref、下载整个仓库的 codeload 包、再按源安装——慢的是这几步，出错的也是这几步。1.2.0 起条目改写 `tarball:`：
 
 ```yaml
-tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plugin-matlab.tgz
+tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz
 ```
 
 市场的 `installTargetFor` 对带 `tarball` 的条目直接 `pnpm add <that URL>`，于是安装变成“一个约 100 KB 的 `.tgz`”，且这个 URL 形态（`releases/latest/download/<不含版本号的文件名>`）正好是市场自己识别“可随 Release 更新”的那一种：它会去 `raw.githubusercontent.com/<repo>/<tag>/package.json` 核对版本，再把下一次安装指到 `releases/download/<tag>/<同一个文件名>`。所以资产名必须**不带版本号**，否则 `latest/download` 在下一个 Release 就 404——这既是商店规范，也是更新的前提。
+
+资产名从历史的 `dsh-plugin-matlab.tgz` 迁到与仓库同名的 `dsh-matlab.tgz`（1.2.15 起两个名字同时发布、字节相同）。迁移只是换一个商店地址，但 `latest/download` 的文件名是照字面取的，两个渠道必须同时可下载，否则切换当天一定会有一半用户拿到 404——所以 `scripts/release.mjs` 与 CI 都发两份，而不是改一次地址就完事。
 
 包内只放运行期文件（`lib/`、`client/`、`locale/`、`icon.svg`、`cordis.patch.yml`、`screenshots.json`）。`assets/cover.png` 与 `assets/settings.png` 留在仓库里给商店截图用，不进包——约 800 KB 的封面与 700 KB 的设置长截图对安装没有任何作用，却正好落在 Windows 查毒最愿意盯的那段时间里；包越小，被占用打断的窗口越小。README 里的截图引用因此改成绝对 URL，GitHub 与 npm 渲染都能取到。
 
@@ -295,6 +297,25 @@ tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plu
 **“桌面”是一扇只在有屏幕的机器上存在的窗口。** `--matlab-display-mode` 默认 `desktop` 在 Windows/macOS 上是对的：用户与 MATLAB 共用一个屏幕。DSH 的网页版通常跑在服务器上，那里没有 `DISPLAY`，而厂商只在桌面存在时才把连接方名字写进窗口标题（`nodesktop` 下服务直接跳过这句问候，源码里写作 `skipping MCP connection title: MATLAB desktop not shown`）。所以默认值随平台走：Linux 用 `nodesktop`，把 MATLAB 当纯计算后端；需要那句问候时显式设回 `desktop` 并保证有 `DISPLAY`。这个默认在 schema 构造时决定（`DEFAULT_DISPLAY_MODE`），因为它描述的是**这台主机是什么**，不是某次调用要怎么做。
 
 这两处都不改变“插件不实现 MATLAB 能力”的边界：它们只影响**哪一份安装**被命名、**用哪种启动形态**去命名它。
+
+### 4.16 面向 DSH 0.3.0：声明的契约、沿用的字段、不变的那部分
+
+DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Session 投影与状态迁到 `ctx.sessionData`、`sessionActivities` 改名等），本插件一个都没用到；`docs/upgrade-guide/v0.2.3-alpha.4/` 的 22 条与 `v0.3.0-alpha.1/` 的 1 条逐条核对后，没有一条落在本插件触碰的接口上。真正的变化是**声明方式**与**可选字段**，所以这次更新只做四件事：
+
+**1）声明支持的 DSH 版本。** 之前只有 `peerDependencies: "*"`，DSH 要靠“每个 `@deepseek-ai/dsh*` peer 都匹配”才放行；`*` 在 node-semver 里并不匹配预发布版，能装上只是因为依赖是 optional 的、真正的解析在安装范围里。现在 `package.json` 写 `engines.dsh: ">=0.2.3-alpha.4 <0.4.0-0"`：带 `engines.dsh` 时 DSH 只看这一条，peer 全部忽略；上下界都实测过（`0.2.3-alpha.4` 本机、`0.3.0-rc.1` 远端）。上界写 `-0` 是因为 DSH 用 `includePrerelease` 匹配，`<0.4.0` 会把 `0.4.0-rc.1` 也放进来——那不是“兼容 0.3.x”，那是猜。
+
+**2）把 `dsh-mcp-client` 新露出的连接字段接出来。** 两个字段都只加在配置面，不改挂载逻辑：`toolLoading`（`eager` 默认 / `on-demand`，模型用 `mcp__matlab__load_tools` 按需加载工具定义）与 `startupTimeoutMs`（一次连接尝试的总预算，`0` 表示不设，因为开了 `initializeMatlabOnStartup` 时首次拉起 MATLAB 可能远超任何合理值）。两者在 0.2.3-alpha.4 的 schema 里就已存在，所以同一份代码在两个版本上行为一致；`startupTimeoutMs` 为 `0` 时**不下发该字段**，而不是下发非法的 `0`。
+
+**3）路由显式写明访问策略。** `webServer.register` 的 `auth` 默认就是 `required`（没有 peer 的请求在进入 handler 之前就被拒），但默认值不是承诺：现在每条路由都写 `auth: 'required'`。这不是新增检查，而是把“这些路由只服务本 profile 的浏览器页面”从“框架恰好这样”变成“插件自己声明的”。实测：未认证 `GET /plugin/matlab/status` 与 `POST /plugin/matlab/config` 均为 401，带 browser peer 的同一请求为 200。
+
+**4）一次 Release 发两个资产名。** 商店条目要从 `dsh-plugin-matlab.tgz` 迁到仓库同名的 `dsh-matlab.tgz`，而 `releases/latest/download/<name>` 的文件名是照字面取的，迁移期两个地址都必须可下载。`scripts/release.mjs` 打一次包、复制成两个名字、两个都上传、两个都回读哈希；`.github/workflows/release.yml` 在没有既有资产时补同样的两个。
+
+下面这些看起来能“更贴合 0.3.0”，但刻意没做：
+
+- **不改行 id**：`cordis.patch.yml` 里的 `matlab-agentic` 保持原样。0.3.0 只在 Creator 生成插件时要求 `<包名>:<id>` 形态，运行期没有这种校验；而现有 profile 的 `- id: matlab-agentic` 覆盖与设置命名空间都绑在这个 id 上，改名等于让所有已部署的配置静默失效。
+- **不改成 `mcp-manager` 行**：`ctx.mcpManager.register()` 能把服务器接进 DSH 自己的 MCP 管理面，但本插件的 `command`/`args` 来自**运行期解析**（下载到的二进制路径 + 命名桥），而且它有自己的依赖进度、线路与状态面。为了一个 UI 归属去重排生命周期，风险大于收益。
+- **不新增 `guidance` 提示段**：DSH 文档明确不鼓励插件往系统提示里加段落；MATLAB 的能力描述应当由 MathWorks 的工具与技能本身承担。
+- **不复制 `working-directory-context`**：`dsh-base` 已经挂载它；插件只是通过 `ctx.workingDirectory.get(session)` 读目录（§4.13）。
 
 ## 5. 失败模式
 
@@ -330,7 +351,8 @@ tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plu
 
 ## 6. 兼容性与版本
 
-- 插件对 DSH 侧只依赖两个公开包：`@deepseek-ai/dsh-mcp-client` 的 `StdioConfig`（`transport/serverName/command/args/env/cwd/toolCallTimeoutMs/failOnStartupError`）与 `@deepseek-ai/dsh-skill-filesystem` 的 `Config`（`providerName/includeDefaultRoots/customSkillDirs/watch`）。二者都是稳定文档化字段；
+- 插件对 DSH 侧只依赖两个公开包：`@deepseek-ai/dsh-mcp-client` 的 `StdioConfig`（`transport/serverName/command/args/env/cwd/toolCallTimeoutMs/toolLoading/startupTimeoutMs/failOnStartupError`）与 `@deepseek-ai/dsh-skill-filesystem` 的 `Config`（`providerName/includeDefaultRoots/customSkillDirs/watch`）。二者都是稳定文档化字段；
+- 支持的 DSH 版本写在 `engines.dsh`（`>=0.2.3-alpha.4 <0.4.0-0`），见 §4.16；已实测的运行时是 `0.2.3-alpha.4`（Windows，MATLAB R2023b）与 `0.3.0-rc.1`（Linux，MATLAB R2025b），两边都能激活到 `phase: ready` 并跑通真实 MCP 调用；
 - 插件自身的版本只在 `package.json` 里写一次：`lib/version.js` 读它，MCP 探测的 `clientInfo` 与状态路由的 `plugin`/`version` 都取自那里，发版时不必改第二处；
 - `peerDependencies` 用 `*`：真实的解析由 DSH 运行时的安装范围（installation scope）提供，写死小版本反而会在 DSH 升级时阻止加载；
 - MATLAB 侧只依赖**文档化的 CLI 与文件格式**：`--matlab-*` 参数、`bin/` 布局、Release 资产名、`manifest.yaml` 的 `skill-groups` / `mcp-server-extensions`、`skills-catalog/<group>/<skill>/SKILL.md`。这些是 MathWorks 公开契约，插件不含版本号判断，因此新版工具包无需改插件；
@@ -361,6 +383,7 @@ tarball: https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-plu
 8. **首次获取走加速线路且不占启动**（本机实测）：激活 0.10 秒返回 `phase: provisioning`；后台 `github: gh-proxy.com -> ghfast.top -> direct (region china)`，19.9 MB 二进制经 `gh-proxy.com` 装好、`--version` 返回 `v0.16.0`，`MATK-2026.11.a` 源码包（3.36 MB / 1433 个文件）2.4 秒装完并挂上 24 组 / 158 个技能，真实 MCP 握手 5 工具 / 2 资源，随后 `phase: ready`；第二次启动 0 次下载、0 后台任务。
 9. **设置页与进度对话框的宿主契约**：`test/api.test.js` 覆盖 `state/progress/config/provision/update/dependencies` 六条路由、写路由必须是 `handler`（并用本地 HTTP server 复刻 carrier 的 GET/HEAD 规则做真 POST）、非 volatile 拒绝、503 与 409 冲突、405/415/403、必需技能组无法被排除、遥测默认值，以及**保存后立即读回已保存值**（`state.config` 与滞后 120 ms 的 `state.options` 不一致时以已保存值为准）；`test/activate.test.js` 覆盖组清单投影、`loader/volatile-update` 触发的重挂（含 MATLAB 根与加速线路重解析）、下载进度的百分比、清空依赖（只删插件自己的产物并清空状态）与“先清后下”的下载顺序。真实浏览器里的渲染需要在重启后目视确认（插件代码无法在宿主运行期间重启宿主），这一条注明为“待目视”，不冒充已验证。
 10. **下载校验**（本机实测，2026-11-11）：经 `gh-proxy.com` 下载 v0.16.0 二进制 19,905,376 字节，摘要 `7c70fdc6…d1883ea` 与 GitHub Release API 公布值一致（`verified: true`），下载 URL 被钉在 `releases/download/v0.16.0/…` 而不是跟随 `latest`；单元测试覆盖摘要不符、Release 公布字节数不足、响应 `content-length` 不足、无法读取元数据时降级为“未校验”、以及镜像代为转述摘要五条路径。工具包源码包（3,359,163 字节 / 1433 文件）经同一前缀安装成功，`content-length` 缺失时结构与 CRC 校验仍通过。
+11. **跨 DSH 版本与跨平台**（2026-12-13 实测）：`0.3.0-rc.1`（Linux，MATLAB R2025b）上以 Release 包安装后启动 `web` profile，`/plugin/matlab/status` 返回 `phase: ready`、24 个技能组、工具包 `MATK-2026.11.b`、服务 `matlab-mcp-server v0.16.2`、探测 5 工具 + 2 资源；同一版本在 `0.2.3-alpha.4`（Windows，MATLAB R2023b）上激活并完成真实 MATLAB 调用。未认证请求在两边都是 401（§4.16 第 3 点）。
 
 ## 9. 已知限制与后续方向
 

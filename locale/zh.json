@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "MATLAB 智能体工具包",
-    "description": "直接加载 MathWorks 的 MATLAB 技能包与 MATLAB MCP Server 工具，不做改写。",
+    "description": "直接加载 MathWorks 的 MATLAB 技能包与 MATLAB MCP Server 工具，不做改写。支持 DSH 0.2.3 至 0.3.x。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

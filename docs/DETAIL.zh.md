@@ -11,6 +11,7 @@
 - **官方技能，专业加持**：覆盖信号处理、雷达、图像、AI、优化等领域，帮助 AI 掌握 MATLAB 的工作流程与最佳实践。
 - **技能按需开启**：在设置页按组选择，只保留与你的工作相关的技能，减少上下文占用，让技能选择更聚焦。这也符合 [MathWorks 官方建议](https://github.com/matlab/matlab-agentic-toolkit#run-matlab-workflows-using-agent-skills) 的 Agent 使用方式。
 - **少些配置，尽快开工**：自动发现本机 MATLAB，首次启用自动下载官方 MCP Server 与技能包；依赖更新也能在设置页完成。
+- **跨平台、跨版本**：Windows、macOS 与 Linux（无显示器时自动用 `nodesktop`）；支持 DSH 0.2.3 至 0.3.x（`engines.dsh` 已声明），工具定义过多时还可切换为按需加载。
 
 ## 已安装？三步开始
 

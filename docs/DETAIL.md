@@ -11,6 +11,7 @@ From a one-line request to writing code, running verification, analyzing data, a
 - **Official skills, professional edge**: covering signal processing, radar, image processing, AI, optimization, and more, so your AI picks up MATLAB workflows and best practices.
 - **Enable skills as needed**: pick groups on the settings page and keep only the skills relevant to your work, cutting context usage and keeping skill selection focused. This also follows [MathWorks' official recommendation](https://github.com/matlab/matlab-agentic-toolkit#run-matlab-workflows-using-agent-skills) for how agents should work.
 - **Less setup, sooner results**: discover your local MATLAB automatically, download the official MCP Server and skills on first enable, and update dependencies from the settings page.
+- **Cross-platform, cross-release**: Windows, macOS, and Linux (headless hosts start MATLAB with `nodesktop`), on DSH 0.2.3 through 0.3.x — declared in `engines.dsh` — with an optional on-demand loading mode when the tool list gets large.
 
 ## Already installed? Three steps to start
 

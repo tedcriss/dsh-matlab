@@ -96,6 +96,19 @@ test('the bundle patch the manifest declares is published', async () => {
   assert.ok(included(path, files), `${path} must be in files`)
 })
 
+test('declares the DSH releases it supports, so an upgrade refuses only what it must', async () => {
+  const { engines } = await manifest()
+  // With `engines.dsh` present DSH checks this range alone and ignores the
+  // `*` peer ranges. The lower bound is the oldest release this plugin was
+  // verified against; the upper bound stops a 0.4 breaking change from loading
+  // silently. DSH matches with `includePrerelease`, so `-0` is the precise way to
+  // exclude the next major while still accepting `0.3.0-rc.1`: plain `<0.4.0`
+  // would also admit `0.4.0-rc.1`.
+  assert.equal(typeof engines?.dsh, 'string')
+  assert.equal(engines.dsh, '>=0.2.3-alpha.4 <0.4.0-0')
+  assert.equal(engines?.node, '>=22.6')
+})
+
 test('the client entry the manifest exports is published', async () => {
   const { dsh, exports, files } = await manifest()
   assert.equal(dsh?.client?.platform, 'web')

@@ -34,6 +34,8 @@ function baseConfig(overrides = {}) {
     initializeMatlabOnStartup: false,
     disableTelemetry: false,
     mcpServerPath: '',
+    toolLoading: 'eager',
+    startupTimeoutMs: 0,
     autoProvision: false,
     githubProxy: '',
     downloadRegion: 'auto',
@@ -213,6 +215,11 @@ test('mounts the skill provider and the MCP bridge against MathWorks artifacts',
   assert.match(String(bridge.args[0]), /mcp-bridge\.js$/u)
   assert.equal(bridge.args[4], binary)
   assert.equal(bridge.toolCallTimeoutMs, 600_000)
+  // The two connection-shape fields the plugin forwards: `eager` keeps the
+  // default, and an unset startup budget is omitted instead of sent as an
+  // invalid 0.
+  assert.equal(bridge.toolLoading, 'eager')
+  assert.equal('startupTimeoutMs' in bridge, false)
   assert.ok(bridge.args.includes('--matlab-session-mode=auto'))
   assert.ok(bridge.args.includes('--matlab-root=/fake/MATLAB/R2025b'))
   assert.ok(bridge.args.includes('--matlab-display-mode=desktop'))
@@ -341,6 +348,31 @@ test('runs the MCP server through the naming bridge, with the agent name MATLAB 
   assert.equal(probed[0].command, process.execPath)
   assert.deepEqual(probed[0].args.slice(0, 5), bridge.args.slice(0, 5))
   assert.equal(status.phase, 'ready')
+})
+
+test('forwards the connection shape the MCP client accepts', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const toolkit = await makeToolkit(dir)
+  const { ctx, mounts } = fakeContext()
+
+  await activate(ctx, baseConfig({
+    toolkitRoots: [toolkit],
+    mcpServerPath: binary,
+    toolLoading: 'on-demand',
+    startupTimeoutMs: 45_000,
+  }), seams(binary))
+
+  const bridge = mounts[1].config
+  // `on-demand` keeps the MATLAB tool definitions out of every request until
+  // the model loads the ones it needs; `startupTimeoutMs` bounds one whole
+  // connection attempt, so a MATLAB that never answers cannot hold the mount.
+  assert.equal(bridge.toolLoading, 'on-demand')
+  assert.equal(bridge.startupTimeoutMs, 45_000)
 })
 
 test('serves the resolved state on the status route', async t => {

@@ -17,6 +17,8 @@ function baseConfig(overrides = {}) {
     initializeMatlabOnStartup: false,
     disableTelemetry: false,
     mcpServerPath: '',
+    toolLoading: 'eager',
+    startupTimeoutMs: 0,
     autoProvision: true,
     githubProxy: '',
     downloadRegion: 'auto',
@@ -120,9 +122,23 @@ test('keeps every default the schema supplies', () => {
   const options = resolveOptions(baseConfig())
   assert.equal(options.serverName, 'matlab')
   assert.equal(options.toolCallTimeoutMs, 600_000)
+  assert.equal(options.toolLoading, 'eager')
+  assert.equal(options.startupTimeoutMs, 0)
   assert.equal(options.displayMode, 'desktop')
   assert.equal(options.sessionMode, 'auto')
   assert.equal(options.autoProvision, true)
   assert.equal(options.watchSkills, true)
   assert.equal(options.probeTimeoutMs, 20_000)
+})
+
+test('keeps the two connection-shape values the MCP client understands', () => {
+  assert.equal(resolveOptions(baseConfig({ toolLoading: 'on-demand' })).toolLoading, 'on-demand')
+  // Anything the schema cannot have produced falls back to the eager default
+  // rather than reaching the client as an unknown mode.
+  assert.equal(resolveOptions(baseConfig({ toolLoading: 'sometimes' })).toolLoading, 'eager')
+  // An unset or nonsensical budget means "no whole-attempt deadline", which is
+  // the only safe answer when the server wait includes a cold MATLAB start.
+  assert.equal(resolveOptions(baseConfig({ startupTimeoutMs: undefined })).startupTimeoutMs, 0)
+  assert.equal(resolveOptions(baseConfig({ startupTimeoutMs: -1 })).startupTimeoutMs, 0)
+  assert.equal(resolveOptions(baseConfig({ startupTimeoutMs: 45_000 })).startupTimeoutMs, 45_000)
 })
