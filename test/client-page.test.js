@@ -353,8 +353,32 @@ async function openPage(options = {}) {
     get rendered() { return rendered },
     posts,
     settle: async () => { rendered = await settle(element) },
+    registered,
+    renderSlot: name => {
+      const entry = registered.find(item => item.spec.name === name)
+      assert.ok(entry, `${name} must be registered`)
+      const injected = typeof entry.spec.inject === 'function' ? entry.spec.inject() : {}
+      return render(React.createElement(entry.component, injected))
+    },
   }
 }
+
+test('the composer menu offers a connection reset and the plugin page', async () => {
+  const page = await openPage()
+  const nodes = page.renderSlot('conversation.input.left')
+  const trigger = elements(nodes, 'button').find(node => node.props['aria-haspopup'] === 'menu')
+  assert.ok(trigger, 'the composer entry must render a menu button')
+  assert.equal(trigger.props['aria-label'], 'MATLAB 连接菜单')
+  assert.equal(trigger.props['aria-expanded'], false)
+  assert.match(textOf(trigger), /MATLAB/u)
+
+  // The rows are drawn only while the menu is open, but the registration must
+  // still inject the navigation the "plugin details" row calls.
+  const entry = page.registered.find(item => item.spec.name === 'conversation.input.left')
+  const injected = entry.spec.inject()
+  assert.equal(typeof injected.openPlugin, 'function')
+  assert.equal(typeof injected.t, 'function')
+})
 
 test('the page draws both toolkits and one dependency row for each', async () => {
   const page = await openPage()
@@ -478,4 +502,3 @@ test('a Host without the master-switch fields locks them and says why', async ()
   assert.deepEqual(masters.map(node => node.props['aria-label']), ['启用 MATLAB 技能与工具', '启用 Simulink 技能与工具'])
   assert.ok(masters.every(node => node.props.disabled === true))
 })
-

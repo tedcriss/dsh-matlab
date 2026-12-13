@@ -9,7 +9,12 @@ const client = readFileSync(new URL('../client/client.js', import.meta.url), 'ut
 const svgPaths = [...icon.matchAll(/\bd="([^"]+)"/gu)].map(match => match[1].replace(/\s+/gu, ' ').trim())
 
 /** Path data, whitespace-normalized, from the inline icon in the client module. */
-const clientPaths = [...client.matchAll(/\bd: '([^']+)'/gu)].map(match => match[1].replace(/\s+/gu, ' ').trim())
+const iconComponent = (() => {
+  const start = client.indexOf('function PluginIcon')
+  const end = client.indexOf('const COMPOSER_STYLES', start)
+  return start >= 0 && end > start ? client.slice(start, end) : ''
+})()
+const clientPaths = [...iconComponent.matchAll(/\bd: '([^']+)'/gu)].map(match => match[1].replace(/\s+/gu, ' ').trim())
 
 test('the package icon is the MATLAB mark as vector artwork', () => {
   assert.match(icon, /viewBox="0 0 64 64"/u)
@@ -18,6 +23,7 @@ test('the package icon is the MATLAB mark as vector artwork', () => {
 })
 
 test('the Settings icon draws the same artwork as the package icon', () => {
+  assert.ok(iconComponent.length > 0, 'the Settings icon component must be present')
   assert.deepEqual(new Set(clientPaths), new Set(svgPaths))
   for (const [, color] of icon.matchAll(/stop-color="(#[0-9A-Fa-f]+)"/gu)) {
     assert.ok(client.toLowerCase().includes(color.toLowerCase()), `the Settings icon is missing ${color}`)

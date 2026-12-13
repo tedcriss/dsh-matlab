@@ -12,6 +12,7 @@
 - **技能按需开启**：设置页里 MATLAB 技能组与 Simulink 技能组各占一个模块，可以只保留与你的工作相关的组，减少上下文占用，让技能选择更聚焦。这也符合 [MathWorks 官方建议](https://github.com/matlab/matlab-agentic-toolkit#run-matlab-workflows-using-agent-skills) 的 Agent 使用方式。
 - **少些配置，尽快开工**：自动发现本机 MATLAB，首次启用自动下载官方 MCP Server 与两套技能包；依赖更新也能在设置页完成。
 - **跨平台、跨版本**：Windows、macOS 与 Linux（无显示器时自动用 `nodesktop`）；支持 DSH 0.2.3 至 0.3.x（`engines.dsh` 已声明），工具定义过多时还可切换为按需加载。
+- **对话内快捷入口**：发送框左侧的 MATLAB 按钮可一键重置 MCP 连接，或直接打开插件详情页；重置只重建连接，不会删除 MATLAB、技能包或设置。
 
 ## 已安装？三步开始
 

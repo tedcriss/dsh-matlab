@@ -1,5 +1,6 @@
 /**
- * The plugin's Web UI: one Settings page and the dependency toast.
+ * The plugin's Web UI: one Settings page, the dependency toast, and the
+ * composer's MATLAB connection menu.
  *
  * The page renders in two entries that the shell already allocates — the
  * Settings panel (`settings.section`) and a bundle's own page in the Plugin
@@ -12,6 +13,11 @@
  * All data comes from the plugin's own JSON routes, so this file carries no
  * policy: it shows what the Host resolved, posts field edits through DSH's
  * `settings` service, and asks the Host to fetch what is missing.
+ *
+ * The composer entry is the one exception in shape, not in policy: it is a
+ * compact trigger the shell renders after the permission control, and its two
+ * rows call the plugin's reset route or DSH's `pluginNavigation` service. It
+ * uses no other plugin's DOM or styles.
  *
  * Styling follows the harness's settings surface rather than inventing a look:
  * flat groups under one title, fields as a label over its control, hairlines
@@ -33,6 +39,17 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useCallback, useEffect, useRef, useState } = React
+    // The connection menu is a fixed overlay anchored to the composer, so it
+    // portals to the document body: the docked composer clips its descendants.
+    // A host without react-dom, or a unit test's minimal module table, renders
+    // it inline instead of failing the whole client half.
+    let createPortal
+    try {
+      const reactDom = require('react-dom')
+      createPortal = typeof reactDom?.createPortal === 'function' ? reactDom.createPortal : undefined
+    } catch {
+      createPortal = undefined
+    }
 
     /** Locale namespace of this plugin's copy, separate from its package name. */
     const NS = 'matlab-agentic'
@@ -149,6 +166,16 @@ window.__ModuleLoader__.load({
         seconds: '秒',
         hostRestart: '宿主仍在运行旧版插件：技能开关暂按旧格式保存。重启 DSH 后，Simulink 技能组与两个工具包的更新检查才会生效。',
         hostRestartSwitches: '宿主仍是上一版插件：本次新增的“技能目录”监视开关与两个技能总开关需要重启 DSH 后才能保存。',
+        connectionMenu: 'MATLAB 连接菜单',
+        connectionHint: 'MATLAB 连接操作',
+        resetConnection: '重置 MCP 连接',
+        pluginDetails: '插件详情',
+        resetting: '正在重置 MCP 连接…',
+        resetDone: 'MCP 连接已重置',
+        resetFailed: '重置失败',
+        resetHint: '会中断正在运行的 MATLAB 调用；新连接会在下次工具调用时启动 MATLAB。',
+        pluginUnavailable: '当前宿主没有插件管理页面',
+        dismiss: '关闭',
       },
       en: {
         nav: 'MATLAB',
@@ -261,6 +288,16 @@ window.__ModuleLoader__.load({
         seconds: 's',
         hostRestart: 'The host is still running the previous plugin release; switches are saved in the old format for now. Restart DSH to enable the Simulink groups and the per-toolkit update check.',
         hostRestartSwitches: 'The host is running the previous plugin release: the new shared watcher and the two catalog master switches take effect after a DSH restart.',
+        connectionMenu: 'MATLAB connection menu',
+        connectionHint: 'MATLAB connection actions',
+        resetConnection: 'Reset MCP connection',
+        pluginDetails: 'Plugin details',
+        resetting: 'Resetting the MCP connection…',
+        resetDone: 'The MCP connection was reset',
+        resetFailed: 'Reset failed',
+        resetHint: 'Interrupts running MATLAB calls; the new connection starts MATLAB on the next tool call.',
+        pluginUnavailable: 'This host has no plugin management page',
+        dismiss: 'Dismiss',
       },
     }
 
@@ -1960,6 +1997,282 @@ window.__ModuleLoader__.load({
         })))
     }
 
+    /**
+     * The composer menu's own styles.
+     *
+     * The trigger copies the permission chip's metrics (28px, 13px, radius-sm,
+     * the same hover and focus ring) so the two controls read as siblings. The
+     * menu portals to the document body and positions itself against the trigger
+     * rect; the toast sits above the progress toast's corner so both can be
+     * visible at once. Every color resolves through a `--dsw-*` token with the
+     * same literal fallbacks the page uses.
+     */
+    const COMPOSER_STYLES = `
+.mp-matlab-trigger{display:inline-flex;align-items:center;gap:4px;max-width:160px;height:28px;padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;cursor:pointer}
+.mp-matlab-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary)));outline-offset:1px}
+.mp-matlab-trigger:disabled{cursor:default;opacity:.6}
+@media (hover:hover){.mp-matlab-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}}
+.mp-matlab-trigger-icon{display:inline-flex;flex:none}
+.mp-matlab-trigger-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-matlab-trigger-chevron{display:inline-flex;flex:none;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));transition:transform 120ms ease}
+.mp-matlab-trigger[aria-expanded='true'] .mp-matlab-trigger-chevron{transform:rotate(180deg)}
+@container (max-width:560px){.mp-matlab-trigger-label{display:none}}
+
+.mp-matlab-menu{position:fixed;z-index:1200;box-sizing:border-box;display:flex;flex-direction:column;width:224px;max-width:calc(100vw - 16px);padding:4px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent,0 12px 32px rgba(0,0,0,.24))}
+.mp-matlab-menu[data-placement='above']{transform:translateY(-100%)}
+.mp-matlab-item{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;font-size:13px;line-height:20px;text-align:start;cursor:pointer}
+.mp-matlab-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary)));outline-offset:-2px}
+.mp-matlab-item:disabled{opacity:.5;cursor:default}
+@media (hover:hover){.mp-matlab-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}}
+.mp-matlab-item-icon{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary)}
+
+.mp-matlab-notice{position:fixed;right:20px;bottom:92px;z-index:1300;box-sizing:border-box;display:flex;align-items:center;gap:10px;max-width:min(360px,calc(100vw - 40px));padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent,0 12px 32px rgba(0,0,0,.24));font-size:13px;line-height:20px}
+.mp-matlab-notice[data-tone='error']{color:var(--dsw-alias-state-error-primary)}
+.mp-matlab-notice-mark{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;font-size:11px;font-weight:600}
+.mp-matlab-notice[data-tone='busy'] .mp-matlab-notice-mark{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));animation:mp-matlab-pulse 1.2s ease-in-out infinite}
+.mp-matlab-notice[data-tone='success'] .mp-matlab-notice-mark{color:var(--dsw-alias-state-success-primary)}
+.mp-matlab-notice-close{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:16px;line-height:1;cursor:pointer}
+.mp-matlab-notice-close:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary)));outline-offset:1px}
+@media (hover:hover){.mp-matlab-notice-close:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));color:var(--dsw-alias-label-primary)}}
+@keyframes mp-matlab-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.mp-matlab-trigger-chevron{transition:none}.mp-matlab-notice[data-tone='busy'] .mp-matlab-notice-mark{animation:none}}
+`
+
+    function ComposerStyles() {
+      return h('style', null, COMPOSER_STYLES)
+    }
+
+    function ChevronIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true },
+        h('path', {
+          d: 'M3.5 6l4.5 4 4.5-4',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }))
+    }
+
+    function ResetIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true },
+        h('path', {
+          d: 'M13 8a5 5 0 1 1-1.6-3.67',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+        }),
+        h('path', {
+          d: 'M13 2.6v2.8h-2.8',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }))
+    }
+
+    function InfoIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true },
+        h('circle', { cx: 8, cy: 8, r: 6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', { d: 'M8 7.2v4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('circle', { cx: 8, cy: 4.8, r: 0.9, fill: 'currentColor' }))
+    }
+
+    /** Rough menu height for placing it above the trigger without a first-paint jump. */
+    const MENU_WIDTH = 224
+    const MENU_HEIGHT = 88
+
+    /**
+     * The composer connection menu: reset the MATLAB MCP connection or open the
+     * plugin's detail page.
+     *
+     * The trigger sits in `conversation.input.left`, which the shell renders
+     * after the permission control, so it appears to its right. The menu itself
+     * is portaled to the document body because the docked composer clips its own
+     * descendants; its position is measured from the trigger each time it opens
+     * and again on resize/scroll.
+     */
+    function ComposerMenu({ t, openPlugin }) {
+      const [open, setOpen] = useState(false)
+      const [placement, setPlacement] = useState({ left: 0, top: 0, side: 'above' })
+      const [busy, setBusy] = useState(false)
+      const [notice, setNotice] = useState(null)
+      const trigger = useRef(null)
+      const menu = useRef(null)
+
+      const place = useCallback(() => {
+        const node = trigger.current
+        if (node === null || typeof window === 'undefined') return
+        const rect = node.getBoundingClientRect()
+        const width = Math.min(MENU_WIDTH, window.innerWidth - 16)
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+        const above = rect.top - MENU_HEIGHT - 6
+        setPlacement(above >= 8
+          ? { left, top: rect.top - 6, side: 'above' }
+          : { left, top: rect.bottom + 6, side: 'below' })
+      }, [])
+
+      const close = useCallback(() => { setOpen(false) }, [])
+      const toggle = useCallback(() => {
+        if (open) {
+          setOpen(false)
+          return
+        }
+        place()
+        setOpen(true)
+      }, [open, place])
+
+      // Focus, outside click, Escape, arrow navigation, and keeping the panel
+      // anchored while the page scrolls: all owned by this effect so closing the
+      // menu or unmounting the slot removes every listener.
+      useEffect(() => {
+        if (!open) return undefined
+        const first = menu.current?.querySelector('[role="menuitem"]')
+        if (first !== null && first !== undefined && typeof first.focus === 'function') first.focus()
+        const onPointerDown = event => {
+          if (menu.current?.contains(event.target) === true) return
+          if (trigger.current?.contains(event.target) === true) return
+          setOpen(false)
+        }
+        const onKeyDown = event => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            setOpen(false)
+            trigger.current?.focus()
+            return
+          }
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
+          const items = [...(menu.current?.querySelectorAll('[role="menuitem"]') ?? [])]
+          if (items.length === 0) return
+          event.preventDefault()
+          const index = items.indexOf(document.activeElement)
+          const next = event.key === 'ArrowDown'
+            ? (index + 1) % items.length
+            : event.key === 'ArrowUp'
+              ? (index <= 0 ? items.length - 1 : index - 1)
+              : event.key === 'Home' ? 0 : items.length - 1
+          items[next]?.focus()
+        }
+        const onViewport = () => place()
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        window.addEventListener('resize', onViewport)
+        window.addEventListener('scroll', onViewport, true)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+          window.removeEventListener('resize', onViewport)
+          window.removeEventListener('scroll', onViewport, true)
+        }
+      }, [open, place])
+
+      useEffect(() => {
+        if (notice === null) return undefined
+        const timer = setTimeout(() => setNotice(null), notice.tone === 'error' ? 8000 : 4000)
+        return () => clearTimeout(timer)
+      }, [notice])
+
+      const announce = useCallback((tone, text) => {
+        setNotice({ tone, text, nonce: Date.now() })
+      }, [])
+
+      const reset = useCallback(async () => {
+        if (busy) return
+        setOpen(false)
+        setBusy(true)
+        announce('busy', t('resetting'))
+        try {
+          const outcome = await postJson('/plugin/matlab/reset', {})
+          if (outcome?.reset === true) {
+            announce('success', t('resetDone'))
+          } else {
+            announce('error', `${t('resetFailed')}: ${outcome?.reason ?? outcome?.error ?? t('unknown')}`)
+          }
+        } catch (cause) {
+          announce('error', `${t('resetFailed')}: ${cause instanceof Error ? cause.message : String(cause)}`)
+        } finally {
+          setBusy(false)
+        }
+      }, [busy, announce, t])
+
+      const details = useCallback(() => {
+        setOpen(false)
+        if (openPlugin?.() !== true) announce('error', t('pluginUnavailable'))
+      }, [openPlugin, announce, t])
+
+      // `createPortal` is absent only in a non-browser host; the inline fallback
+      // keeps the menu renderable there instead of throwing during a slot render.
+      const display = node => (typeof createPortal === 'function' && typeof document !== 'undefined' && document.body !== undefined
+        ? createPortal(node, document.body)
+        : node)
+
+      return h(React.Fragment, null,
+        h(ComposerStyles),
+        h('button', {
+          ref: trigger,
+          type: 'button',
+          className: 'mp-matlab-trigger',
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+          'aria-label': t('connectionMenu'),
+          title: t('connectionHint'),
+          disabled: busy,
+          onClick: toggle,
+        },
+        h('span', { className: 'mp-matlab-trigger-icon', 'aria-hidden': 'true' }, h(PluginIcon, { size: 16 })),
+        h('span', { className: 'mp-matlab-trigger-label' }, 'MATLAB'),
+        h('span', { className: 'mp-matlab-trigger-chevron', 'aria-hidden': 'true' }, h(ChevronIcon))),
+        open
+          ? display(h('div', {
+            ref: menu,
+            className: 'mp-matlab-menu',
+            role: 'menu',
+            'aria-label': t('connectionMenu'),
+            'data-placement': placement.side,
+            style: { left: `${placement.left}px`, top: `${placement.top}px` },
+          },
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            tabIndex: -1,
+            className: 'mp-matlab-item',
+            disabled: busy,
+            title: t('resetHint'),
+            onClick: () => { void reset() },
+          },
+          h('span', { className: 'mp-matlab-item-icon', 'aria-hidden': 'true' }, h(ResetIcon)),
+          h('span', null, t('resetConnection'))),
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            tabIndex: -1,
+            className: 'mp-matlab-item',
+            onClick: details,
+          },
+          h('span', { className: 'mp-matlab-item-icon', 'aria-hidden': 'true' }, h(InfoIcon)),
+          h('span', null, t('pluginDetails')))))
+          : null,
+        notice === null
+          ? null
+          : display(h('div', {
+            className: 'mp-matlab-notice',
+            'data-tone': notice.tone,
+            role: notice.tone === 'error' ? 'alert' : 'status',
+          },
+          h('span', { className: 'mp-matlab-notice-mark', 'aria-hidden': 'true' },
+            notice.tone === 'error' ? '!' : notice.tone === 'success' ? '\u2713' : '\u25cf'),
+          h('span', null, notice.text),
+          h('button', {
+            type: 'button',
+            className: 'mp-matlab-notice-close',
+            'aria-label': t('dismiss'),
+            onClick: () => setNotice(null),
+          }, '\u00d7')))
+      )
+    }
+
     const name = NS
     const inject = ['slots', 'locale']
 
@@ -2009,6 +2322,48 @@ window.__ModuleLoader__.load({
         locale: NS,
         inject: () => ({ t }),
       }, ownerProps => h(ProgressOverlay, { t: ownerProps?.t ?? t })))
+
+      // Entry three: the composer's MATLAB connection menu. The shell renders
+      // `conversation.input.left` after the permission and plan controls, so the
+      // trigger sits to their right. The menu resets the MCP connection or opens
+      // this bundle's page; `pluginNavigation` owns that navigation, and a host
+      // without it falls back to selecting the Plugins panel.
+      ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+        name: 'conversation.input.left',
+        id: `${NS}.connection`,
+        order: 100,
+        locale: NS,
+        inject: () => ({
+          t,
+          openPlugin: () => {
+            const navigation = ctx.get?.('pluginNavigation')
+            if (navigation !== undefined && typeof navigation.openBundle === 'function') {
+              try {
+                navigation.openBundle('dsh-matlab')
+                return true
+              } catch {
+                // The panel may not be registered in this composition; fall
+                // through to the list-navigation fallback instead of throwing
+                // out of a click handler.
+              }
+            }
+            const layout = ctx.get?.('layout')
+            if (layout !== undefined && typeof layout.selectPanel === 'function') {
+              try {
+                layout.selectPanel('plugins')
+                return true
+              } catch {
+                // Same as above: a host without the Plugins panel reports that
+                // the row cannot open anything.
+              }
+            }
+            return false
+          },
+        }),
+      }, ownerProps => h(ComposerMenu, {
+        t: ownerProps?.t ?? t,
+        openPlugin: ownerProps?.openPlugin,
+      })))
     }
 
     return { name, inject, apply }

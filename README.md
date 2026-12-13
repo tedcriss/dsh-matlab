@@ -5,6 +5,7 @@
 - **MATLAB MCP Server 工具** — `evaluate_matlab_code`、`run_matlab_file`、`run_matlab_test_file`、`check_matlab_code`、`detect_matlab_toolboxes`，以及两个 `guidelines://` 资源；
 - **MATLAB Agentic Toolkit 技能** — 24 个技能组、158 个 `SKILL.md`（按组按需加载）；
 - **Simulink Agentic Toolkit 技能** — 15 个技能组、56 个 `SKILL.md`，以及它的 `--extension-file` 工具扩展；与 MATLAB 技能包共用同一个 MCP Server，只是技能组不同。
+- **对话内快捷菜单** — 发送框左侧“完全权限”右侧的 MATLAB 按钮：一键重置 MCP 连接，或打开本插件详情页；重置只重建连接，不删除 MATLAB、技能包或设置。
 
 插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。
 
@@ -167,6 +168,7 @@ pnpm add file:/path/to/dsh-matlab
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
 - **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
+- **发送框左下角的 MATLAB 菜单**：在“完全权限”右侧，两项分别是“重置 MCP 连接”和“插件详情”。重置会关闭当前 MCP 连接（`new` 模式下由 server 的 watchdog 停掉它启动的 MATLAB），并重新挂载一个新的连接；`auto`/`existing` 模式下连到的是你自己的共享 MATLAB，插件不会、也不应该把它杀掉。下一次 MATLAB 工具调用会按现有设置重新连接/启动 MATLAB。菜单里的“插件详情”直接打开本插件的详情页。
 - **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；可以关掉（后台继续），失败可重试。它只是提示，不挡住应用。
 
 设置保存后**立即生效**：页面通过 DSH 的 `settings` 服务写入 profile 补丁，DSH 把 volatile 变更提交给运行中的插件，插件收到 `loader/volatile-update` 后重新挂载受影响的部分（技能目录、MCP 桥）。直接在 `cordis.patch.yml` 里改这些字段效果相同。

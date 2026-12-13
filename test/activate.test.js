@@ -59,11 +59,13 @@ function fakeContext(services = { skills: {}, webServer: { register: () => () =>
   const logs = []
   const disposers = []
   const listeners = []
+  const disposed = []
   return {
     mounts,
     routes,
     logs,
     listeners,
+    disposed,
     ctx: {
       logger: {
         info: message => logs.push(['info', message]),
@@ -78,7 +80,11 @@ function fakeContext(services = { skills: {}, webServer: { register: () => () =>
       },
       plugin: (module, config) => {
         mounts.push({ module, config })
-        return Promise.resolve()
+        // The MCP client is the child a connection reset disposes; the skill
+        // provider needs no teardown in these tests.
+        return Promise.resolve(module?.name === 'fake-mcp-client'
+          ? { dispose: async () => { disposed.push(module.name) } }
+          : undefined)
       },
       effect: (factory, label) => {
         const dispose = factory()
@@ -255,6 +261,38 @@ test('mounts the skill provider and the MCP bridge against MathWorks artifacts',
   assert.ok(bridge.args.includes('--matlab-display-mode=desktop'))
   assert.ok(bridge.args.some(arg => arg.startsWith('--log-folder=')))
   assert.equal(status.probe.ok, true)
+})
+
+test('the reset route rebuilds only the MCP connection', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  })
+  const binary = await makeBinary(dir)
+  const toolkit = await makeToolkit(dir)
+  const webServer = recordingWebServer()
+  const { ctx, mounts, disposed } = fakeContext({ skills: {}, webServer })
+
+  const status = await activate(ctx, baseConfig({ toolkitRoots: [toolkit], mcpServerPath: binary }), seams(binary))
+  assert.equal(status.phase, 'ready')
+  const mounted = mounts.length
+  assert.deepEqual(disposed, [])
+
+  const route = webServer.registered.find(entry => entry.path === API_PATHS.reset)
+  assert.ok(route, 'the composer reset route must be registered')
+  const response = await postJson(route, {})
+  assert.equal(response.status, 200)
+  assert.equal(response.json.reset, true)
+  assert.equal(response.json.phase, 'ready')
+  // The old child is disposed and exactly one new MCP client is mounted; the
+  // skill catalog is not remounted by a connection reset.
+  assert.deepEqual(disposed, ['fake-mcp-client'])
+  assert.equal(mounts.length, mounted + 1)
+  assert.equal(mounts.at(-1).module.name, 'fake-mcp-client')
 })
 
 /** Wait for the off-path server diagnosis to finish, which activation does not. */

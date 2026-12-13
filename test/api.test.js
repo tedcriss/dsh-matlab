@@ -512,7 +512,56 @@ test('disposes its routes with the carrier', async () => {
     },
   }
   mountPluginApi(state)
-  assert.equal(registered.length, 6)
+  assert.equal(registered.length, Object.values(API_PATHS).length)
   cleanup()
-  assert.equal(disposed.length, 6)
+  assert.equal(disposed.length, Object.values(API_PATHS).length)
+})
+
+test('resets the MCP connection through its own route', async () => {
+  const calls = []
+  const state = fakeState({
+    resetConnection: async () => {
+      calls.push('reset')
+      return { reset: true, phase: 'ready', server: { path: 'C:\\bin\\matlab-mcp-server.exe' } }
+    },
+  })
+  const context = fakeContext({ webServer: {} })
+  state.ctx = context.ctx
+  mountPluginApi(state)
+
+  const route = context.registered.find(entry => entry.path === API_PATHS.reset)
+  assert.ok(route, 'the reset route must be registered')
+  const result = await invoke(route, { body: '{}' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.reset, true)
+  assert.equal(result.json.phase, 'ready')
+  assert.deepEqual(calls, ['reset'])
+})
+
+test('a reset that cannot run reports the Host reason', async () => {
+  const state = fakeState({
+    resetConnection: async () => ({ reset: false, reason: 'a dependency download is running' }),
+  })
+  const context = fakeContext({ webServer: {} })
+  state.ctx = context.ctx
+  mountPluginApi(state)
+
+  const route = context.registered.find(entry => entry.path === API_PATHS.reset)
+  const result = await invoke(route, { body: '{}' })
+  assert.equal(result.status, 409)
+  assert.equal(result.json.ok, false)
+  assert.match(result.json.error, /download/u)
+})
+
+test('a Host without the reset operation refuses it instead of answering ok', async () => {
+  const state = fakeState()
+  const context = fakeContext({ webServer: {} })
+  state.ctx = context.ctx
+  mountPluginApi(state)
+
+  const route = context.registered.find(entry => entry.path === API_PATHS.reset)
+  const result = await invoke(route, { body: '{}' })
+  assert.equal(result.status, 503)
+  assert.match(result.json.error, /cannot reset/u)
 })

@@ -12,6 +12,7 @@ From a one-line request to writing code, running verification, analyzing data, a
 - **Enable skills as needed**: the MATLAB and Simulink groups each have their own module on the settings page, so you keep only the skills relevant to your work while cutting context usage. This also follows [MathWorks' official recommendation](https://github.com/matlab/matlab-agentic-toolkit#run-matlab-workflows-using-agent-skills) for how agents should work.
 - **Less setup, sooner results**: discover your local MATLAB automatically, download the official MCP Server and both skill catalogs on first enable, and update dependencies from the settings page.
 - **Cross-platform, cross-release**: Windows, macOS, and Linux (headless hosts start MATLAB with `nodesktop`), on DSH 0.2.3 through 0.3.x — declared in `engines.dsh` — with an optional on-demand loading mode when the tool list gets large.
+- **Shortcut in the conversation**: the MATLAB button left of the composer resets the MCP connection or opens this plugin's detail page. A reset only rebuilds the connection; it never deletes MATLAB, the skill catalogs, or your settings.
 
 ## Already installed? Three steps to start
 
