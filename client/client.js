@@ -40,8 +40,8 @@ window.__ModuleLoader__.load({
     const COPY = {
       zh: {
         nav: 'MATLAB',
-        title: 'MATLAB 智能体工具包',
-        intro: 'MathWorks 的 MCP 工具与技能目录，由 DSH 挂载。',
+        title: 'MATLAB 与 Simulink 智能体工具包',
+        intro: 'MathWorks 的 MATLAB / Simulink 技能目录与同一套 MCP 工具，由 DSH 挂载。',
         refresh: '刷新',
         save: '保存',
         saving: '正在保存…',
@@ -70,7 +70,8 @@ window.__ModuleLoader__.load({
         unknownTag: '未知',
         notChecked: '未检查',
         notInstalled: '未安装',
-        toolkitLabel: 'Agentic Toolkit',
+        matlabToolkitLabel: 'MATLAB Agentic Toolkit',
+        simulinkToolkitLabel: 'Simulink Agentic Toolkit',
         checkUpdates: '检查更新',
         checking: '正在检查…',
         downloadLatest: '下载最新依赖',
@@ -84,15 +85,19 @@ window.__ModuleLoader__.load({
         updateAvailable: '有可用更新',
         checkFailed: '检查失败',
         confirmRemoveTitle: '清空本地依赖？',
-        confirmRemoveBody: '将删除插件已下载的 MATLAB MCP Server 与 Agentic Toolkit（$DSH_HOME/matlab 下由本插件安装的文件），不会动你的 MATLAB 安装、mcpServerPath 或 toolkitRoots 指向的目录。删除后 MATLAB 工具与技能会不可用，需要重新下载。',
+        confirmRemoveBody: '将删除插件已下载的 MATLAB MCP Server 与 MATLAB / Simulink Agentic Toolkit（$DSH_HOME/matlab 下由本插件安装的文件），不会动你的 MATLAB 安装、mcpServerPath 或 toolkitRoots 指向的目录。删除后 MATLAB 工具与技能会不可用，需要重新下载。',
         cancel: '取消',
         confirmRemoveConfirm: '确认删除',
-        groupsTitle: '技能组',
+        matlabGroupsTitle: 'MATLAB 技能组',
+        simulinkGroupsTitle: 'Simulink 技能组',
+        otherGroupsTitle: '其他技能组',
         selectAll: '全选',
         selectNone: '清空',
         required: '必需',
         skillsUnit: '项',
-        noToolkit: '还没有找到 MATLAB 技能目录。',
+        noMatlabToolkit: '还没有找到 MATLAB 技能目录。安装 MATLAB Agentic Toolkit 后，这里会列出它的技能组。',
+        noSimulinkToolkit: '还没有找到 Simulink 技能目录。安装 Simulink Agentic Toolkit 后，这里会列出它的技能组。',
+        noOtherToolkit: '还没有找到可识别的技能目录。',
         matlabTitle: 'MATLAB',
         matlabRoot: '根目录',
         displayMode: '启动方式',
@@ -127,7 +132,8 @@ window.__ModuleLoader__.load({
         watch: '监视工具包变化',
         updateKindTitle: '正在更新 MATLAB 依赖',
         progressTitle: '正在准备 MATLAB 依赖',
-        progressToolkit: '正在下载 MATLAB Agentic Toolkit 发布包…',
+        progressToolkitMatlab: '正在下载 MATLAB Agentic Toolkit 发布包…',
+        progressToolkitSimulink: '正在下载 Simulink Agentic Toolkit 发布包…',
         progressDownload: '正在下载 MATLAB MCP Server…',
         progressDone: 'MATLAB 依赖已就绪',
         progressFailed: 'MATLAB 依赖准备失败',
@@ -136,11 +142,12 @@ window.__ModuleLoader__.load({
         progressHide: '后台继续',
         progressRetry: '重试',
         seconds: '秒',
+        hostRestart: '宿主仍在运行旧版插件：技能开关暂按旧格式保存。重启 DSH 后，Simulink 技能组与两个工具包的更新检查才会生效。',
       },
       en: {
         nav: 'MATLAB',
-        title: 'MATLAB Agentic Toolkit',
-        intro: "MathWorks' own MCP tools and skill catalog, mounted by DSH.",
+        title: 'MATLAB and Simulink Agentic Toolkit',
+        intro: "MathWorks' own MATLAB and Simulink skill catalogs and the one MCP server behind them, mounted by DSH.",
         refresh: 'Refresh',
         save: 'Save',
         saving: 'Saving…',
@@ -169,7 +176,8 @@ window.__ModuleLoader__.load({
         unknownTag: 'unknown',
         notChecked: 'not checked',
         notInstalled: 'not installed',
-        toolkitLabel: 'Agentic Toolkit',
+        matlabToolkitLabel: 'MATLAB Agentic Toolkit',
+        simulinkToolkitLabel: 'Simulink Agentic Toolkit',
         checkUpdates: 'Check for updates',
         checking: 'Checking…',
         downloadLatest: 'Download the newest',
@@ -183,15 +191,19 @@ window.__ModuleLoader__.load({
         updateAvailable: 'Update available',
         checkFailed: 'Check failed',
         confirmRemoveTitle: 'Delete the local dependencies?',
-        confirmRemoveBody: 'This deletes the MATLAB MCP Server and Agentic Toolkit copies this plugin downloaded under $DSH_HOME/matlab. Your MATLAB installation, mcpServerPath, and toolkitRoots folders are untouched. MATLAB tools and skills stop working until they are downloaded again.',
+        confirmRemoveBody: 'This deletes the MATLAB MCP Server and the MATLAB and Simulink Agentic Toolkit copies this plugin downloaded under $DSH_HOME/matlab. Your MATLAB installation, mcpServerPath, and toolkitRoots folders are untouched. MATLAB tools and skills stop working until they are downloaded again.',
         cancel: 'Cancel',
         confirmRemoveConfirm: 'Delete',
-        groupsTitle: 'Skill groups',
+        matlabGroupsTitle: 'MATLAB skill groups',
+        simulinkGroupsTitle: 'Simulink skill groups',
+        otherGroupsTitle: 'Other skill groups',
         selectAll: 'Select all',
         selectNone: 'Clear',
         required: 'required',
         skillsUnit: 'skills',
-        noToolkit: 'No MATLAB skill catalog yet.',
+        noMatlabToolkit: 'No MATLAB skill catalog yet. Its groups appear here once the MATLAB Agentic Toolkit is installed.',
+        noSimulinkToolkit: 'No Simulink skill catalog yet. Its groups appear here once the Simulink Agentic Toolkit is installed.',
+        noOtherToolkit: 'No recognizable skill catalog yet.',
         matlabTitle: 'MATLAB',
         matlabRoot: 'Root folder',
         displayMode: 'Start mode',
@@ -226,7 +238,8 @@ window.__ModuleLoader__.load({
         watch: 'Watch the toolkit',
         updateKindTitle: 'Updating MATLAB dependencies',
         progressTitle: 'Preparing MATLAB dependencies',
-        progressToolkit: 'Downloading the MATLAB Agentic Toolkit release…',
+        progressToolkitMatlab: 'Downloading the MATLAB Agentic Toolkit release…',
+        progressToolkitSimulink: 'Downloading the Simulink Agentic Toolkit release…',
         progressDownload: 'Downloading the MATLAB MCP Server…',
         progressDone: 'MATLAB dependencies are ready',
         progressFailed: 'Preparing the MATLAB dependencies failed',
@@ -235,6 +248,7 @@ window.__ModuleLoader__.load({
         progressHide: 'Keep in background',
         progressRetry: 'Retry',
         seconds: 's',
+        hostRestart: 'The host is still running the previous plugin release; switches are saved in the old format for now. Restart DSH to enable the Simulink groups and the per-toolkit update check.',
       },
     }
 
@@ -675,16 +689,24 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function selectedFrom(config, groups) {
-      // A required group is part of the catalog by definition: the page never
-      // shows it unchecked, even when an older config lists only other groups.
-      const required = groups.filter(group => group.required === true).map(group => group.name)
-      const declared = Array.isArray(config.skillGroups) ? config.skillGroups : []
-      const every = declared.length === 0 || declared.includes('*')
-      if (every) return new Set(groups.map(group => group.name))
-      const selected = new Set(declared.filter(name => groups.some(group => group.name === name)))
-      for (const name of required) selected.add(name)
-      return selected
+    /**
+     * The switches the stored configuration selects, as `kind:name` ids.
+     *
+     * The Host resolves `skillGroups` itself — including required groups and the
+     * bare names every release before the Simulink toolkit wrote — so the page
+     * shows the saved selection even when the catalog has not been remounted yet.
+     * A host that predates the Simulink support has no id to give: its mounted
+     * groups carry `selected` and a bare name, which is what the page then edits.
+     */
+    function selectedFrom(state) {
+      if (Array.isArray(state.selectedGroups)) return new Set(state.selectedGroups)
+      const groups = Array.isArray(state.groups) ? state.groups : []
+      return new Set(groups.filter(group => group.selected === true).map(groupKey))
+    }
+
+    /** The stable name of one group: its id on this host, its bare name on an older one. */
+    function groupKey(group) {
+      return group.id ?? group.name
     }
 
     function sameSet(a, b) {
@@ -841,8 +863,8 @@ window.__ModuleLoader__.load({
     function DependenciesSection({ t, view, state, progress, busy, checking, working, note, onCheck, onDownload, onRemove }) {
       const updates = state.updates
       const serverInstalled = state.server !== null && state.server !== undefined
-      const toolkitInstalled = state.toolkit.length > 0
-      const missing = !serverInstalled || !toolkitInstalled
+      const installedKinds = new Set(state.toolkit.map(toolkit => toolkit.kind))
+      const releases = new Map((state.toolkitReleases ?? []).map(release => [release.kind, release]))
       // Before the first check there is no comparison, but the page already
       // knows what is installed; reporting "not installed" from a missing
       // comparison is what made a working catalog look broken.
@@ -851,23 +873,30 @@ window.__ModuleLoader__.load({
         current: releaseTag(state.server?.version),
         outdated: false,
       }
-      const toolkit = updates?.toolkit ?? {
-        installed: toolkitInstalled,
+      const kindStatus = kind => updates?.toolkits?.[kind] ?? {
+        installed: installedKinds.has(kind),
         // The tag a managed install recorded; an older `git` checkout has none.
-        current: state.toolkitRelease?.tag,
+        current: releases.get(kind)?.tag,
         outdated: false,
       }
-      const outdated = updates !== null && (server.outdated === true || toolkit.outdated === true)
+      const toolkits = [
+        { key: 'matlab', label: t('matlabToolkitLabel'), status: kindStatus('matlab') },
+        { key: 'simulink', label: t('simulinkToolkitLabel'), status: kindStatus('simulink') },
+      ]
+      // Both catalogs are dependencies of the plugin, so the download button is
+      // offered while either one is absent.
+      const missing = !serverInstalled || !installedKinds.has('matlab') || !installedKinds.has('simulink')
+      const statuses = [server, ...toolkits.map(entry => entry.status)]
+      const outdated = updates !== null && statuses.some(status => status.outdated === true)
       // "Download the newest" is offered when something is missing, or when the
       // check found a newer published tag — never as a blind re-download.
       const canDownload = missing || outdated
-      const failed = updates !== null && (
-        (server.error !== undefined && server.error !== null)
-        || (toolkit.error !== undefined && toolkit.error !== null))
+      const failed = updates !== null
+        && statuses.some(status => status.error !== undefined && status.error !== null)
       // A check only compared what it could read: an unmanaged toolkit reports
       // neither a tag nor a failure, and claiming "up to date" for it would be
       // an assertion the Host never made.
-      const compared = [server, toolkit]
+      const compared = statuses
         .filter(status => status.latest !== undefined && status.latest !== null && status.latest !== '')
       const summary = outdated
         ? t('updateAvailable')
@@ -878,7 +907,9 @@ window.__ModuleLoader__.load({
       const workingRemove = working === 'remove'
       const reasonId = `mp-${view}-download-reason`
       const running = progress !== null && progress.active === true
-      const stage = progress === null || progress.stage !== 'toolkit' ? t('progressDownload') : t('progressToolkit')
+      const stage = progress === null || progress.stage !== 'toolkit'
+        ? t('progressDownload')
+        : progress.toolkit === 'simulink' ? t('progressToolkitSimulink') : t('progressToolkitMatlab')
       const bytes = progress === null
         ? ''
         : progress.totalBytes === null
@@ -909,7 +940,7 @@ window.__ModuleLoader__.load({
             // A fetch owns both artifacts while it runs; the Host refuses the
             // delete in that window, so the control refuses it first.
             disabled: busy || working !== null || state.phase === 'provisioning'
-              || (!serverInstalled && !toolkitInstalled),
+              || (!serverInstalled && installedKinds.size === 0),
           }, workingRemove ? t('removing') : t('removeLocal')),
         ],
       },
@@ -921,7 +952,13 @@ window.__ModuleLoader__.load({
             h('th', { scope: 'col' }, t('latestTagColumn')))),
         h('tbody', null,
           h(ArtifactRow, { t, label: t('serverTitle'), status: server, checked: updates !== null }),
-          h(ArtifactRow, { t, label: t('toolkitLabel'), status: toolkit, checked: updates !== null }))),
+          toolkits.map(entry => h(ArtifactRow, {
+            key: entry.key,
+            t,
+            label: entry.label,
+            status: entry.status,
+            checked: updates !== null,
+          })))),
       // A first-time fetch reports here as well as in the toast: the toast sits
       // above the plugin page but the settings panel can cover it, and the page
       // is where the user pressed the button.
@@ -952,22 +989,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The skill-group switches, with every group's name, requirement, and size.
+     * One toolkit's skill-group switches: every group's name, requirement, and size.
      *
-     * A stored selection of `[]` means "every group" to the Host, so "none" is a
-     * state this page cannot save. The last switch therefore stays on, and
-     * "Clear" is unavailable when no group is required: refusing the click is
-     * honest, where saving `[]` would have stored the opposite of the click.
+     * The two toolkits get one section each from this same component, so the
+     * MATLAB and Simulink switches behave identically. A stored selection of
+     * `[]` means "every group" to the Host, so "none" is a state this page cannot
+     * save: the section's own required groups stay on, and the last switch in
+     * the whole catalog cannot be turned off.
+     *
+     * `trailing` is the one global setting that belongs beside a list (the
+     * catalog watcher); it is handed to the first section only.
      */
-    function GroupsSection({ t, view, state, draft, selected, onSelected, onDraft }) {
-      const groups = state.groups
-      const editable = state.editable
-      const requiredNames = groups.filter(group => group.required === true).map(group => group.name)
+    function GroupsSection({ t, view, title, emptyText, groups, editable, selected, onSelected, trailing }) {
+      const sectionIds = groups.map(groupKey)
+      const requiredIds = groups.filter(group => group.required === true).map(groupKey)
+      const selectedHere = sectionIds.filter(id => selected.has(id))
       const rows = groups.map(group => {
         const required = group.required === true
-        const checked = required || selected.has(group.name)
+        const key = groupKey(group)
+        const checked = required || selected.has(key)
         return h('label', {
-          key: group.name,
+          key,
           className: 'mp-group',
           title: group.description === undefined || group.description === '' ? undefined : group.description,
         },
@@ -978,8 +1020,8 @@ window.__ModuleLoader__.load({
           onChange: event => {
             if (required) return
             const next = new Set(selected)
-            if (event.target.checked) next.add(group.name)
-            else next.delete(group.name)
+            if (event.target.checked) next.add(key)
+            else next.delete(key)
             if (next.size === 0) return
             onSelected(next)
           },
@@ -989,41 +1031,50 @@ window.__ModuleLoader__.load({
           required ? h(Tag, null, t('required')) : null),
         h('span', { className: 'mp-group-count' }, `${group.skills} ${t('skillsUnit')}`))
       })
+      // Clearing removes this toolkit's groups only; the other toolkit's
+      // selection, and this one's required groups, stay. The click is refused
+      // when it would leave the whole catalog empty.
+      const canClear = groups.length > 0 && editable && selectedHere.length > 0
+        && selected.size - selectedHere.length + requiredIds.length > 0
       return h(Section, {
-        title: t('groupsTitle'),
+        title,
         view,
-        meta: groups.length === 0 ? null : `${selected.size} / ${groups.length}`,
+        meta: groups.length === 0 ? null : `${selectedHere.length} / ${groups.length}`,
         actions: [
           h(Button, {
             key: 'all',
             variant: 'ghost',
-            onClick: () => onSelected(new Set(groups.map(group => group.name))),
+            onClick: () => {
+              const next = new Set(selected)
+              for (const id of sectionIds) next.add(id)
+              onSelected(next)
+            },
             disabled: groups.length === 0 || !editable,
           }, t('selectAll')),
           h(Button, {
             key: 'none',
             variant: 'ghost',
-            onClick: () => onSelected(new Set(requiredNames)),
-            disabled: groups.length === 0 || !editable || requiredNames.length === 0,
+            onClick: () => {
+              const next = new Set(selected)
+              for (const id of sectionIds) next.delete(id)
+              for (const id of requiredIds) next.add(id)
+              if (next.size === 0) return
+              onSelected(next)
+            },
+            disabled: !canClear,
           }, t('selectNone')),
         ],
       },
       groups.length === 0
-        ? h('p', { className: 'mp-empty' }, t('noToolkit'))
+        ? h('p', { className: 'mp-empty' }, emptyText)
         : h('div', { className: 'mp-panel' },
           h('div', {
             className: 'mp-list',
             role: 'group',
             tabIndex: 0,
-            'aria-label': t('groupsTitle'),
+            'aria-label': title,
           }, rows)),
-      h(SwitchField, {
-        id: `mp-${view}-watch`,
-        label: t('watch'),
-        checked: draft.watchSkills === true,
-        disabled: !editable,
-        onChange: value => onDraft({ ...draft, watchSkills: value }),
-      }))
+      trailing ?? null)
     }
 
     function MatlabSection({ t, view, state, draft, onDraft }) {
@@ -1397,7 +1448,7 @@ window.__ModuleLoader__.load({
           setState(next)
           if (reset === false) return
           const nextDraft = draftFrom(next)
-          const nextSelected = selectedFrom(next.config, next.groups)
+          const nextSelected = selectedFrom(next)
           setDraft(nextDraft)
           setSelected(nextSelected)
           setInitialSelected(new Set(nextSelected))
@@ -1432,6 +1483,9 @@ window.__ModuleLoader__.load({
       }, [provisioning, load])
 
       const groups = state?.groups ?? []
+      // A host that predates the Simulink support reports groups without a
+      // toolkit kind: its whole catalog is the MATLAB one.
+      const kindsKnown = groups.some(group => typeof group.kind === 'string')
       const dirty = draft !== null && state !== null && (
         JSON.stringify(draft) !== JSON.stringify(initialDraft.current)
         || !sameSet(selected, initialSelected))
@@ -1446,8 +1500,8 @@ window.__ModuleLoader__.load({
         // A required group is always part of the saved selection, even if a
         // stale page state tried to drop it: the Host enforces the same rule.
         const chosen = groups
-          .filter(group => group.required === true || selected.has(group.name))
-          .map(group => group.name)
+          .filter(group => group.required === true || selected.has(groupKey(group)))
+          .map(groupKey)
         if (groups.length > 0 && chosen.length === 0) {
           setMessage({ tone: 'error', text: t('noGroupSelected') })
           return
@@ -1564,6 +1618,10 @@ window.__ModuleLoader__.load({
       state.warnings.length === 0
         ? null
         : h('p', { className: 'mp-note' }, state.warnings.join(' · ')),
+      // The client is served from the package; the host code is only replaced
+      // when the plugin is reloaded. A page loaded between the two shows what
+      // the old host can answer and says what a restart adds.
+      Array.isArray(state.toolkitReleases) ? null : h('p', { className: 'mp-note' }, t('hostRestart')),
       state.editable ? null : h('p', { className: 'mp-note' }, t('readOnly')),
       // The dependency table follows the status line: "what is installed /
       // what is published" belongs next to the state it compares, before the
@@ -1584,15 +1642,51 @@ window.__ModuleLoader__.load({
           setConfirmRemove(true)
         },
       }),
+      // One module per MathWorks toolkit. The stores are separate catalogs with
+      // their own switches, so each gets the same template over its own groups;
+      // anything the plugin cannot classify keeps a third module instead of
+      // being dropped from the page.
       h(GroupsSection, {
         t,
         view,
-        state,
-        draft,
+        title: t('matlabGroupsTitle'),
+        emptyText: t('noMatlabToolkit'),
+        groups: kindsKnown ? groups.filter(group => group.kind === 'matlab') : groups,
+        editable: state.editable,
         selected,
         onSelected: setSelected,
-        onDraft: setDraft,
+        trailing: h(SwitchField, {
+          id: `mp-${view}-watch`,
+          label: t('watch'),
+          checked: draft.watchSkills === true,
+          disabled: !state.editable,
+          onChange: value => setDraft({ ...draft, watchSkills: value }),
+        }),
       }),
+      kindsKnown
+        ? h(GroupsSection, {
+          t,
+          view,
+          title: t('simulinkGroupsTitle'),
+          emptyText: t('noSimulinkToolkit'),
+          groups: groups.filter(group => group.kind === 'simulink'),
+          editable: state.editable,
+          selected,
+          onSelected: setSelected,
+        })
+        : null,
+      kindsKnown && groups.some(group => group.kind !== 'matlab' && group.kind !== 'simulink')
+        ? h(GroupsSection, {
+          t,
+          view,
+          title: t('otherGroupsTitle'),
+          emptyText: t('noOtherToolkit'),
+          groups: groups.filter(group => group.kind !== 'matlab' && group.kind !== 'simulink'),
+          editable: state.editable,
+          selected,
+          onSelected: setSelected,
+        })
+        : null,
       h(MatlabSection, { t, view, state, draft, onDraft: setDraft }),
       h(ServerSection, { t, view, state, draft, onDraft: setDraft }),
       h(DownloadSection, { t, view, state, draft, onDraft: setDraft }),
@@ -1680,7 +1774,7 @@ window.__ModuleLoader__.load({
         : failed
           ? t('progressFailed')
           : progress.stage === 'toolkit'
-            ? t('progressToolkit')
+            ? progress.toolkit === 'simulink' ? t('progressToolkitSimulink') : t('progressToolkitMatlab')
             : t('progressDownload')
 
       const meta = progress.stage === 'download' && progress.totalBytes !== null

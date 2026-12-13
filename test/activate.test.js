@@ -149,6 +149,36 @@ async function makeToolkit(directory, groups = ['core', 'extra']) {
   return root
 }
 
+const SIMULINK_MANIFEST = `display-name: "Simulink Agentic Toolkit"
+skill-groups:
+  - name: sm-core
+    display-name: "Model-Based Design Core"
+    path: skills-catalog/sm-core
+    required: true
+  - name: simulink-modeling
+    display-name: "Simulink Modeling"
+    path: skills-catalog/simulink-modeling
+mcp-server-extensions:
+  - name: simulink-agentic-toolkit
+    server: matlab
+    path: tools/tools.json
+`
+
+/** The second MathWorks toolkit: same server, its own catalog and extension. */
+async function makeSimulinkToolkit(directory, groups = ['sm-core', 'simulink-modeling']) {
+  const root = join(directory, 'simulink-agentic-toolkit')
+  await mkdir(join(root, 'skills-catalog'), { recursive: true })
+  for (const group of groups) {
+    const skillDir = join(root, 'skills-catalog', group, `${group}-skill`)
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(join(skillDir, 'SKILL.md'), `---\nname: ${group}-skill\ndescription: d\n---\n`)
+  }
+  await mkdir(join(root, 'tools'), { recursive: true })
+  await writeFile(join(root, 'tools', 'tools.json'), '{"tools":[]}\n')
+  await writeFile(join(root, 'manifest.yaml'), SIMULINK_MANIFEST)
+  return root
+}
+
 /** Resolve test seams that never touch MATLAB, the network, or the runtime packages. */
 function seams(binary) {
   return {
@@ -564,7 +594,7 @@ test('a missing toolkit is installed from its newest release over the same route
   const binary = await makeBinary(dir)
   const toolkit = await makeToolkit(dir)
   const { ctx } = fakeContext()
-  let installed
+  const installs = []
 
   const status = await activate(ctx, baseConfig({ autoProvision: true,
     mcpServerPath: binary,
@@ -574,18 +604,19 @@ test('a missing toolkit is installed from its newest release over the same route
   }), {
     ...seams(binary),
     installToolkit: async options => {
-      installed = options
+      installs.push(options)
       return { root: toolkit, tag: 'MATK-2026.11.a', route: 'https://gh-proxy.com' }
     },
     readToolkitRelease: async () => ({ tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z' }),
   })
 
-  assert.ok(installed, 'installToolkit must run when no toolkit exists')
-  assert.deepEqual(installed.routes, ['https://gh-proxy.com', null])
-  assert.equal(installed.timeoutMs, 120_000)
-  assert.equal(typeof installed.onProgress, 'function')
+  // Both toolkits are dependencies, so both are fetched, MATLAB first.
+  assert.deepEqual(installs.map(options => options.kind), ['matlab', 'simulink'])
+  assert.deepEqual(installs[0].routes, ['https://gh-proxy.com', null])
+  assert.equal(installs[0].timeoutMs, 120_000)
+  assert.equal(typeof installs[0].onProgress, 'function')
   assert.equal(status.skills.length, 2)
-  assert.equal(status.toolkitRelease.tag, 'MATK-2026.11.a')
+  assert.equal(status.toolkitReleases[0].tag, 'MATK-2026.11.a')
   assert.deepEqual(status.github.routes, ['gh-proxy.com', 'direct'])
 })
 
@@ -613,12 +644,12 @@ test('the install button fetches even when automatic provisioning is off', async
   const response = await postJson(webServer.registered.find(entry => entry.path === API_PATHS.provision), {})
   assert.equal(response.status, 202)
   assert.equal(response.json.started, true)
-  assert.deepEqual(response.json.missing, ['toolkit'])
+  assert.deepEqual(response.json.missing, ['matlab-toolkit', 'simulink-toolkit'])
 
-  for (let attempt = 0; attempt < 60 && installed === 0; attempt += 1) {
+  for (let attempt = 0; attempt < 60 && installed < 2; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 50))
   }
-  assert.equal(installed, 1, 'the explicit install action must not be vetoed by autoProvision')
+  assert.equal(installed, 2, 'the explicit install action must not be vetoed by autoProvision')
 
   // Let the background mount finish before the temporary folder is removed.
   const stateRoute = webServer.registered.find(entry => entry.path === API_PATHS.state)
@@ -630,6 +661,117 @@ test('the install button fetches even when automatic provisioning is off', async
   }
   assert.equal(current.progress.stage, 'done')
   assert.equal(current.phase, 'ready')
+})
+
+test('both toolkits mount their own groups behind one server', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const matlabToolkit = await makeToolkit(dir)
+  const simulinkToolkit = await makeSimulinkToolkit(dir)
+  const webServer = recordingWebServer()
+  const { ctx, mounts } = fakeContext({ skills: {}, webServer })
+
+  const status = await activate(ctx, baseConfig({
+    toolkitRoots: [matlabToolkit, simulinkToolkit],
+    mcpServerPath: binary,
+  }), seams(binary))
+
+  assert.deepEqual(status.toolkit.map(toolkit => toolkit.kind), ['matlab', 'simulink'])
+  assert.deepEqual(status.toolkitReleases.map(release => release.kind), ['matlab', 'simulink'])
+  assert.deepEqual(mounts[0].config.customSkillDirs, [
+    join(matlabToolkit, 'skills-catalog', 'core'),
+    join(matlabToolkit, 'skills-catalog', 'extra'),
+    join(simulinkToolkit, 'skills-catalog', 'sm-core'),
+    join(simulinkToolkit, 'skills-catalog', 'simulink-modeling'),
+  ])
+  // The Simulink toolkit's own `mcp-server-extensions` reach the same server:
+  // one connection carries both catalogs' MCP tools.
+  assert.ok(mounts[1].config.args.includes(`--extension-file=${join(simulinkToolkit, 'tools', 'tools.json')}`))
+
+  const route = webServer.registered.find(entry => entry.path === API_PATHS.state)
+  const view = await (await route.resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  assert.deepEqual(view.groups.map(group => group.id), [
+    'matlab:core',
+    'matlab:extra',
+    'simulink:sm-core',
+    'simulink:simulink-modeling',
+  ])
+  assert.deepEqual(view.groups.map(group => group.kind), ['matlab', 'matlab', 'simulink', 'simulink'])
+  assert.ok(view.groups.every(group => group.selected), 'every group is loaded by default')
+})
+
+test('a stored group names the toolkit it belongs to', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const matlabToolkit = await makeToolkit(dir)
+  const simulinkToolkit = await makeSimulinkToolkit(dir)
+  const { ctx, mounts } = fakeContext()
+
+  await activate(ctx, baseConfig({
+    toolkitRoots: [matlabToolkit, simulinkToolkit],
+    mcpServerPath: binary,
+    skillGroups: ['simulink:simulink-modeling'],
+  }), seams(binary))
+
+  // The named group plus each toolkit's required group load; toggling one
+  // toolkit's switch must not take the other toolkit's groups along.
+  assert.deepEqual(mounts[0].config.customSkillDirs, [
+    join(matlabToolkit, 'skills-catalog', 'core'),
+    join(simulinkToolkit, 'skills-catalog', 'sm-core'),
+    join(simulinkToolkit, 'skills-catalog', 'simulink-modeling'),
+  ])
+})
+
+test('installing the missing toolkit keeps the catalog already on disk', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const toolkitsRoot = join(dir, 'dsh-home', 'matlab', 'toolkits')
+  const matlabToolkit = await makeToolkit(toolkitsRoot)
+  const simulinkToolkit = await makeSimulinkToolkit(toolkitsRoot)
+  await rm(simulinkToolkit, { recursive: true, force: true })
+  const webServer = recordingWebServer()
+  const { ctx, mounts } = fakeContext({ skills: {}, webServer })
+  const installedKinds = []
+
+  const status = await activate(ctx, baseConfig({ autoProvision: true, provisionWaitMs: 2_000 }), {
+    ...seams(binary),
+    installToolkit: async options => {
+      installedKinds.push(options.kind)
+      // Only the missing toolkit is fetched; the MATLAB one stays as it is.
+      const root = await makeSimulinkToolkit(toolkitsRoot)
+      return { root, tag: 'SATK-2026.12.b', route: null }
+    },
+  })
+
+  assert.deepEqual(installedKinds, ['simulink'])
+  assert.equal(status.phase, 'ready')
+  assert.deepEqual(status.toolkit.map(toolkit => toolkit.kind), ['matlab', 'simulink'])
+  // The catalog is mounted once before the fetch (what was on disk) and once
+  // after it (both toolkits); the last mount is the one that stays.
+  const skillMount = mounts.filter(entry => Array.isArray(entry.config?.customSkillDirs)).at(-1)
+  assert.deepEqual(skillMount.config.customSkillDirs, [
+    join(matlabToolkit, 'skills-catalog', 'core'),
+    join(matlabToolkit, 'skills-catalog', 'extra'),
+    join(simulinkToolkit, 'skills-catalog', 'sm-core'),
+    join(simulinkToolkit, 'skills-catalog', 'simulink-modeling'),
+  ])
+  const toolMount = mounts.filter(entry => entry.config?.transport === 'stdio').at(-1)
+  assert.ok(
+    toolMount.config.args.includes(`--extension-file=${join(simulinkToolkit, 'tools', 'tools.json')}`),
+    'the fetched toolkit’s extension file must reach the first connection',
+  )
 })
 
 test('a first-time fetch never holds activation, because DSH abandons a slow start', async t => {  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
@@ -856,8 +998,10 @@ test('an update replaces only the outdated artifact and remounts it', async t =>
   t.after(() => delete process.env.DSH_HOME)
   isolatedGithubEnv(t)
   const binary = await makeBinary(dir)
-  // A catalog the plugin manages: only that one is replaceable by a release.
-  const toolkit = await makeToolkit(join(dir, 'dsh-home', 'matlab', 'toolkits'))
+  // Both catalogs are the plugin's own: only those are replaceable by a release.
+  const toolkitsRoot = join(dir, 'dsh-home', 'matlab', 'toolkits')
+  const matlabToolkit = await makeToolkit(toolkitsRoot)
+  const simulinkToolkit = await makeSimulinkToolkit(toolkitsRoot)
   const webServer = recordingWebServer()
   const { ctx, mounts } = fakeContext({ skills: {}, webServer })
   const calls = []
@@ -868,15 +1012,25 @@ test('an update replaces only the outdated artifact and remounts it', async t =>
     ...seams(binary),
     serverVersion: async () => 'github.com/matlab/matlab-mcp-server v0.16.0',
     latestServerRelease: async () => ({ tag: 'v0.17.0', version: 'v0.17.0', route: 'https://gh-proxy.com' }),
-    readToolkitRelease: async () => ({ tag: 'MATK-2026.10.a', installedAt: '2026-10-22T00:00:00.000Z' }),
-    latestToolkitRelease: async () => ({ tag: 'MATK-2026.11.a', route: 'https://gh-proxy.com' }),
+    readToolkitRelease: async root => ({
+      tag: root === matlabToolkit ? 'MATK-2026.10.a' : 'SATK-2026.11.a',
+      installedAt: '2026-10-22T00:00:00.000Z',
+    }),
+    latestToolkitRelease: async kind => ({
+      tag: kind === 'matlab' ? 'MATK-2026.11.a' : 'SATK-2026.12.b',
+      route: 'https://gh-proxy.com',
+    }),
     updateMcpServer: async () => {
       calls.push('download')
       return { path: binary, source: 'download', downloaded: true, route: 'https://gh-proxy.com' }
     },
-    updateToolkit: async () => {
-      calls.push('update-toolkit')
-      return { root: toolkit, tag: 'MATK-2026.11.a', route: 'https://gh-proxy.com' }
+    updateToolkit: async options => {
+      calls.push(`update-${options.kind}`)
+      return {
+        root: options.kind === 'matlab' ? matlabToolkit : simulinkToolkit,
+        tag: options.kind === 'matlab' ? 'MATK-2026.11.a' : 'SATK-2026.12.b',
+        route: 'https://gh-proxy.com',
+      }
     },
   })
   assert.equal(status.phase, 'ready')
@@ -890,9 +1044,12 @@ test('an update replaces only the outdated artifact and remounts it', async t =>
   assert.equal(check.server.current, 'v0.16.0')
   assert.equal(check.server.latest, 'v0.17.0')
   assert.equal(check.server.outdated, true)
-  assert.equal(check.toolkit.current, 'MATK-2026.10.a')
-  assert.equal(check.toolkit.latest, 'MATK-2026.11.a')
-  assert.equal(check.toolkit.outdated, true)
+  assert.equal(check.toolkits.matlab.current, 'MATK-2026.10.a')
+  assert.equal(check.toolkits.matlab.latest, 'MATK-2026.11.a')
+  assert.equal(check.toolkits.matlab.outdated, true)
+  assert.equal(check.toolkits.simulink.current, 'SATK-2026.11.a')
+  assert.equal(check.toolkits.simulink.latest, 'SATK-2026.12.b')
+  assert.equal(check.toolkits.simulink.outdated, true)
   assert.deepEqual(calls, [], 'checking must not download')
 
   const accepted = await post()
@@ -903,7 +1060,7 @@ test('an update replaces only the outdated artifact and remounts it', async t =>
     view = await state()
   }
 
-  assert.deepEqual(calls, ['update-toolkit', 'download'])
+  assert.deepEqual(calls, ['update-matlab', 'update-simulink', 'download'])
   assert.equal(mounts.length, 4, 'both halves are remounted around the update')
   assert.equal(view.phase, 'ready')
   assert.equal(view.progress.kind, 'update')
@@ -934,9 +1091,9 @@ test('a toolkit the user configured is never compared with a release or replaced
 
   const route = path => webServer.registered.find(entry => entry.path === path)
   const check = (await postJson(route(API_PATHS.update), { check: true })).json
-  assert.equal(check.toolkit.installed, true)
-  assert.equal(check.toolkit.latest, undefined)
-  assert.equal(check.toolkit.outdated, false)
+  assert.equal(check.toolkits.matlab.installed, true)
+  assert.equal(check.toolkits.matlab.latest, undefined)
+  assert.equal(check.toolkits.matlab.outdated, false)
   // The probe the plugin would use for its own install is never asked about a
   // folder the user pointed at, so nothing offers to overwrite it.
   const outcome = (await postJson(route(API_PATHS.update), {})).json
@@ -1008,6 +1165,7 @@ test('the remove action deletes only the plugin-managed artifacts and clears the
   await mkdir(join(dataRoot, 'bin'), { recursive: true })
   const binary = await makeBinary(join(dataRoot, 'bin'))
   const toolkit = await makeToolkit(join(dataRoot, 'toolkits'))
+  const simulinkToolkit = await makeSimulinkToolkit(join(dataRoot, 'toolkits'))
   const webServer = recordingWebServer()
   const { ctx } = fakeContext({ skills: {}, webServer })
 
@@ -1016,14 +1174,15 @@ test('the remove action deletes only the plugin-managed artifacts and clears the
 
   const removed = await postJson(route(API_PATHS.dependencies), { action: 'remove' })
   assert.equal(removed.status, 200)
-  assert.deepEqual(removed.json.artifacts, ['toolkit', 'server'])
+  assert.deepEqual(removed.json.artifacts, ['matlab-toolkit', 'simulink-toolkit', 'server'])
   assert.equal(await exists(binary), false)
   assert.equal(await exists(toolkit), false)
+  assert.equal(await exists(simulinkToolkit), false)
 
   const view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
   assert.deepEqual(view.toolkit, [])
   assert.equal(view.server, null)
-  assert.equal(view.toolkitRelease, null)
+  assert.deepEqual(view.toolkitReleases, [])
   assert.equal(view.updates, null)
 })
 
@@ -1047,8 +1206,8 @@ test('the download action cleans the old artifacts before fetching the newest on
     readToolkitRelease: async () => ({ tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z' }),
     installToolkit: async () => {
       calls.push('install-toolkit')
-      // The promised behaviour: the old copy is gone before the fetch starts.
-      assert.equal(await exists(oldToolkit), false, 'the old toolkit must be removed first')
+      // The promised behaviour: the old copy is gone before the first fetch starts.
+      if (calls.length === 1) assert.equal(await exists(oldToolkit), false, 'the old toolkit must be removed first')
       const root = await makeToolkit(join(dataRoot, 'toolkits'), ['core'])
       return { root, tag: 'MATK-2026.11.a', route: 'https://gh-proxy.com' }
     },
@@ -1069,9 +1228,51 @@ test('the download action cleans the old artifacts before fetching the newest on
     await new Promise(resolve => setTimeout(resolve, 50))
     view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
   }
-  assert.deepEqual(calls, ['install-toolkit', 'ensure-server'])
+  assert.deepEqual(calls, ['install-toolkit', 'install-toolkit', 'ensure-server'])
   assert.equal(requested.autoProvision, true, 'the explicit download must work even with autoProvision off')
   assert.equal(view.phase, 'ready')
-  assert.equal(view.toolkitRelease.tag, 'MATK-2026.11.a')
+  assert.equal(view.toolkitReleases[0].tag, 'MATK-2026.11.a')
   assert.equal(view.server.downloaded, true)
+})
+
+test('the download action leaves a toolkit the user supplied in place', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const dataRoot = join(dir, 'dsh-home', 'matlab')
+  await mkdir(join(dataRoot, 'bin'), { recursive: true })
+  const binary = await makeBinary(join(dataRoot, 'bin'))
+  // The user pointed `toolkitRoots` at their own MATLAB catalog, so the plugin
+  // may install the missing Simulink one but must not add a second MATLAB copy.
+  const explicitMatlab = await makeToolkit(dir)
+  const webServer = recordingWebServer()
+  const { ctx } = fakeContext({ skills: {}, webServer })
+  const installs = []
+
+  await activate(ctx, baseConfig({
+    toolkitRoots: [explicitMatlab],
+    mcpServerPath: binary,
+  }), {
+    ...seams(binary),
+    installToolkit: async options => {
+      installs.push(options.kind)
+      const root = await makeSimulinkToolkit(join(dataRoot, 'toolkits'))
+      return { root, tag: 'SATK-2026.12.b', route: null }
+    },
+  })
+
+  const route = path => webServer.registered.find(entry => entry.path === path)
+  const accepted = await postJson(route(API_PATHS.dependencies), { action: 'download' })
+  assert.equal(accepted.status, 202)
+
+  let view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  for (let attempt = 0; attempt < 60 && view.phase !== 'ready'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+    view = await (await route(API_PATHS.state).resource(new Request(`http://127.0.0.1${API_PATHS.state}`))).json()
+  }
+  assert.deepEqual(installs, ['simulink'], 'only the missing toolkit is downloaded')
+  assert.equal(await exists(explicitMatlab), true, 'the user-supplied catalog must survive')
+  assert.deepEqual(view.toolkitReleases.map(release => release.kind), ['matlab', 'simulink'])
 })

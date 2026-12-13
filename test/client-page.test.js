@@ -1,0 +1,410 @@
+/**
+ * Render the Settings page without a browser.
+ *
+ * The page is the one part of this plugin that a unit test cannot reach through
+ * its Host seam: `client/client.js` is a plain script that asks the Web shell
+ * for React and registers three slots. This test supplies the smallest React
+ * that can run it — `createElement`, six hooks, and a synchronous re-render
+ * loop — plus a `fetch` that answers from the real {@link stateView}, so the
+ * component sees exactly the JSON the Host serves.
+ *
+ * What it can prove is the page's own logic: which sections and switches it
+ * draws for the payload it is given, and what it writes when a switch is
+ * toggled. What it cannot prove is anything visual — layout, CSS, or focus.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+
+import { stateView } from '../lib/api.js'
+import { resolveOptions } from '../lib/options.js'
+
+const CLIENT_SOURCE = await readFile(join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'client.js'), 'utf8')
+
+/**
+ * The Web shell's module loader, captured once: the script registers a factory,
+ * and every page under test calls that factory for its own module instance.
+ */
+let factory
+globalThis.window = { __ModuleLoader__: { load: options => { factory = options.factory } } }
+globalThis.document = { baseURI: 'http://127.0.0.1/' }
+vm.runInThisContext(CLIENT_SOURCE, { filename: 'client.js' })
+
+const Fragment = Symbol('Fragment')
+
+function sameDeps(left, right) {
+  return left === undefined || (left.length === right.length && left.every((value, index) => Object.is(value, right[index])))
+}
+
+/**
+ * One page's React runtime.
+ *
+ * Component identity is its position in the tree (`parent|Name#n`), which is
+ * stable for this page because its sections are fixed. A state setter only
+ * marks the render dirty; {@link settle} re-renders until nothing is pending,
+ * which lets an async `load()` finish between passes.
+ */
+function createRuntime() {
+  const instances = new Map()
+  const effects = []
+  let hookStack = []
+  let dirty = false
+  let counts = new Map()
+
+  const current = () => hookStack[hookStack.length - 1]
+
+  const React = {
+    createElement(type, props, ...children) {
+      const raw = children.length === 0 ? undefined : children.length === 1 ? children[0] : children
+      return { type, props: { ...(props ?? {}), children: raw }, key: props?.key }
+    },
+    Fragment,
+    useState(initial) {
+      const instance = current()
+      const index = instance.cursor++
+      if (instance.slots[index] === undefined) {
+        instance.slots[index] = { value: typeof initial === 'function' ? initial() : initial }
+      }
+      const slot = instance.slots[index]
+      return [slot.value, value => {
+        slot.value = typeof value === 'function' ? value(slot.value) : value
+        dirty = true
+      }]
+    },
+    useRef(initial) {
+      const instance = current()
+      const index = instance.cursor++
+      if (instance.slots[index] === undefined) instance.slots[index] = { value: { current: initial } }
+      return instance.slots[index].value
+    },
+    useCallback(fn, deps) {
+      const instance = current()
+      const index = instance.cursor++
+      const slot = instance.slots[index]
+      if (slot === undefined) {
+        instance.slots[index] = { deps, value: fn }
+      } else if (!sameDeps(slot.deps, deps)) {
+        slot.deps = deps
+        slot.value = fn
+      }
+      return instance.slots[index].value
+    },
+    useMemo(fn, deps) {
+      const instance = current()
+      const index = instance.cursor++
+      let slot = instance.slots[index]
+      if (slot === undefined || !sameDeps(slot.deps, deps)) {
+        slot = instance.slots[index] = { deps, value: fn() }
+      }
+      return slot.value
+    },
+    useEffect(fn, deps) {
+      const instance = current()
+      const index = instance.cursor++
+      let slot = instance.slots[index]
+      if (slot === undefined) {
+        slot = instance.slots[index] = { deps: undefined, run: true, cleanup: undefined }
+      } else if (!sameDeps(slot.deps, deps)) {
+        slot.run = true
+      }
+      slot.deps = deps
+      effects.push({ slot, fn })
+    },
+  }
+
+  function path(parent, type) {
+    const key = `${parent}|${type.name || 'anonymous'}`
+    const count = counts.get(key) ?? 0
+    counts.set(key, count + 1)
+    return `${key}#${count}`
+  }
+
+  function evaluate(value, parent) {
+    if (value === null || value === undefined || typeof value === 'boolean') return []
+    if (typeof value === 'string' || typeof value === 'number') return [String(value)]
+    if (Array.isArray(value)) return value.flatMap(item => evaluate(item, parent))
+    if (typeof value !== 'object' || !('type' in value)) return []
+
+    const { type, props } = value
+    if (type === Fragment) return evaluate(props.children, parent)
+    if (typeof type === 'function') {
+      const key = path(parent, type)
+      let instance = instances.get(key)
+      if (instance === undefined) {
+        instance = { slots: [], cursor: 0 }
+        instances.set(key, instance)
+      }
+      instance.cursor = 0
+      hookStack.push(instance)
+      let output
+      try {
+        output = type(props)
+      } finally {
+        hookStack.pop()
+      }
+      return [{ kind: 'component', props, children: evaluate(output, key) }]
+    }
+    return [{ kind: 'element', tag: type, props, children: evaluate(props.children, `${parent}>${type}`) }]
+  }
+
+  /** Render from scratch, then run the effects the render registered. */
+  function render(element) {
+    dirty = false
+    counts = new Map()
+    hookStack = []
+    const nodes = evaluate(element, 'root')
+    const pending = effects.splice(0)
+    for (const { slot, fn } of pending) {
+      if (slot.run !== true) continue
+      slot.run = false
+      slot.cleanup = fn()
+    }
+    return nodes
+  }
+
+  /** Re-render until a state setter has been quiet for a few turns. */
+  async function settle(element) {
+    let nodes = null
+    let stable = 0
+    for (let step = 0; step < 80; step += 1) {
+      if (dirty || nodes === null) {
+        nodes = render(element)
+        stable = 0
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+      if (!dirty) {
+        stable += 1
+        if (stable >= 3) return nodes
+      }
+    }
+    throw new Error('the page never settled')
+  }
+
+  return { React, render, settle }
+}
+
+/** Text content of one rendered node, joining the leaves with a space. */
+function textOf(node) {
+  if (typeof node === 'string') return node
+  return node.children.map(textOf).join(' ')
+}
+
+function walk(nodes, visit) {
+  for (const node of nodes) {
+    if (typeof node === 'string') continue
+    visit(node)
+    walk(node.children, visit)
+  }
+}
+
+function elements(nodes, tag) {
+  const found = []
+  walk(nodes, node => {
+    if (node.kind === 'element' && node.tag === tag) found.push(node)
+  })
+  return found
+}
+
+function buttons(nodes) {
+  return elements(nodes, 'button').map(node => ({ node, text: textOf(node).replace(/\s+/gu, ' ').trim() }))
+}
+
+/** The payload the page reads, built by the Host's own projection. */
+function pagePayload({ legacy = false } = {}) {
+  const group = (kind, index, required = false) => ({
+    id: `${kind}:group-${index}`,
+    name: `group-${index}`,
+    kind,
+    displayName: `${kind} group ${index}`,
+    description: '',
+    required,
+    skills: 4,
+    toolkit: kind === 'matlab' ? 'MATLAB Agentic Toolkit' : 'Simulink Agentic Toolkit',
+    selected: true,
+  })
+  const groups = [
+    ...Array.from({ length: 24 }, (_, index) => group('matlab', index)),
+    ...Array.from({ length: 15 }, (_, index) => group('simulink', index, index === 0)),
+  ]
+  const status = {
+    plugin: 'dsh-matlab',
+    version: '1.3.0',
+    phase: 'ready',
+    matlab: { root: 'C:\\MATLAB\\R2025b', source: 'config', exists: true },
+    server: { path: 'C:\\matlab-mcp-server.exe', source: 'download', version: 'v0.16.0', downloaded: true },
+    toolkit: [
+      { root: 'C:\\matlab', displayName: 'MATLAB Agentic Toolkit', kind: 'matlab', groups: [], extensionFiles: [] },
+      { root: 'C:\\simulink', displayName: 'Simulink Agentic Toolkit', kind: 'simulink', groups: [], extensionFiles: [] },
+    ],
+    toolkitReleases: [
+      { kind: 'matlab', displayName: 'MATLAB Agentic Toolkit', root: 'C:\\matlab', tag: 'MATK-2026.11.a', managed: true },
+      { kind: 'simulink', displayName: 'Simulink Agentic Toolkit', root: 'C:\\simulink', tag: 'SATK-2026.12.b', managed: true },
+    ],
+    github: { region: 'global', regionSource: 'default', proxy: null, proxySource: 'none', routes: ['direct'] },
+    progress: { active: false, stage: 'idle' },
+    skills: [],
+    probe: { ok: true, tools: [], resources: [] },
+    warnings: [],
+    error: undefined,
+    diagnostics: 'done',
+  }
+  const state = {
+    ctx: { get: name => name === 'settings' ? { describe: () => [{ ns: 'matlab-agentic', revision: 1 }] } : undefined },
+    ns: 'matlab-agentic',
+    status,
+    progress: status.progress,
+    groups,
+    matlab: status.matlab,
+    options: resolveOptions({
+      serverName: 'matlab', toolCallTimeoutMs: 600_000, failOnStartupError: false, matlabRoot: '',
+      displayMode: 'desktop', sessionMode: 'auto', initialWorkingFolder: '', useWorkspaceFolder: false,
+      initializeMatlabOnStartup: false, disableTelemetry: true, mcpServerPath: '', toolLoading: 'eager',
+      startupTimeoutMs: 0, autoProvision: true, githubProxy: '', downloadRegion: 'auto',
+      provisionTimeoutMs: 300_000, provisionWaitMs: 0, toolkitRoots: [], skillGroups: [],
+      extensionFiles: [], watchSkills: true, probe: true, probeTimeoutMs: 20_000, statusRoute: true,
+    }),
+    log: () => {},
+    updates: null,
+  }
+  const payload = stateView(state)
+  if (!legacy) return { payload, groups }
+
+  // What the release before the Simulink support answered: no resolved
+  // selection, no per-toolkit releases, no group kind and no group id.
+  return {
+    payload: {
+      ...payload,
+      selectedGroups: undefined,
+      toolkitReleases: undefined,
+      groups: groups.map(entry => ({
+        name: `${entry.kind}-${entry.name}`,
+        displayName: entry.displayName,
+        description: '',
+        required: entry.required,
+        skills: entry.skills,
+        toolkit: entry.toolkit,
+        selected: true,
+      })),
+    },
+    groups,
+  }
+}
+
+/**
+ * Load the page module once per test and render its Settings section.
+ * @param options - `legacy` builds the older Host's payload.
+ * @returns the rendered tree, the posted mutations, and the helpers to drive it.
+ */
+async function openPage(options = {}) {
+  const { payload } = pagePayload(options)
+  const { React, render, settle } = createRuntime()
+  const posts = []
+  let pagePayloadCurrent = payload
+  globalThis.fetch = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'POST') {
+      posts.push({ url: String(url), body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined })
+    }
+    const answer = String(url).endsWith('/state') ? pagePayloadCurrent : { ok: true }
+    return { ok: true, status: 200, json: async () => answer }
+  }
+
+  const module = factory(name => {
+    if (name === 'react') return React
+    throw new Error(`the page asked for an unexpected module: ${name}`)
+  })
+  const registered = []
+  let copy
+  module.apply({
+    effect: run => { run(); return () => {} },
+    locale: {
+      register: (namespace, dictionary) => { copy = dictionary },
+      bind: () => key => copy?.zh?.[key] ?? key,
+    },
+    slots: {
+      inject: (name, register) => { register() },
+      register: (spec, component) => {
+        registered.push({ spec, component })
+        return () => {}
+      },
+    },
+  })
+  const section = registered.find(entry => entry.spec.name === 'settings.section')
+  assert.ok(section, 'the Settings section must be registered')
+  const element = React.createElement(section.component, {})
+  let rendered = await settle(element)
+  pagePayloadCurrent = payload
+
+  return {
+    get rendered() { return rendered },
+    posts,
+    settle: async () => { rendered = await settle(element) },
+  }
+}
+
+test('the page draws both toolkits and one dependency row for each', async () => {
+  const page = await openPage()
+  const text = textOf(page.rendered[0]).replace(/\s+/gu, ' ')
+
+  // The dependency table names the server and both catalogs, with the tag each
+  // install recorded.
+  for (const expected of ['MCP Server', 'MATLAB Agentic Toolkit', 'Simulink Agentic Toolkit', 'MATK-2026.11.a', 'SATK-2026.12.b']) {
+    assert.ok(text.includes(expected), `the page must show ${expected}`)
+  }
+  assert.deepEqual(
+    elements(page.rendered, 'h2').map(node => textOf(node).trim()),
+    ['依赖', 'MATLAB 技能组', 'Simulink 技能组', 'MATLAB', 'MCP Server', '下载'],
+  )
+  // Every group of both catalogs has a switch, and all of them start on.
+  const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
+  assert.equal(switches.length, 39)
+  assert.ok(switches.every(node => node.props.checked === true))
+})
+
+test('a Simulink switch is saved by its qualified id and leaves MATLAB alone', async () => {
+  const page = await openPage()
+  let switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
+  switches.at(-1).props.onChange({ target: { checked: false } })
+  await page.settle()
+
+  const save = buttons(page.rendered).find(entry => entry.text === '保存')
+  assert.equal(save.node.props.disabled, false, 'an edit must enable the save row')
+  save.node.props.onClick()
+  await page.settle()
+
+  const posted = page.posts.filter(post => post.url.endsWith('/config')).at(-1)
+  const chosen = posted.body.patch.skillGroups
+  assert.equal(chosen.length, 38)
+  assert.ok(chosen.every(name => /^(matlab|simulink):/u.test(name)), 'every saved name names its toolkit')
+  assert.ok(!chosen.includes('simulink:group-14'), 'the switched-off group must not be saved')
+  assert.ok(chosen.includes('matlab:group-0'), 'the other toolkit is untouched')
+})
+
+test('a Host from before the Simulink support gets one module and bare group names', async () => {
+  const page = await openPage({ legacy: true })
+  const text = textOf(page.rendered[0]).replace(/\s+/gu, ' ')
+
+  // The Host code is only replaced by a restart; a page refreshed between the
+  // two says so rather than showing empty Simulink sections.
+  assert.ok(text.includes('宿主仍在运行旧版插件'))
+  assert.deepEqual(
+    elements(page.rendered, 'h2').map(node => textOf(node).trim()),
+    ['依赖', 'MATLAB 技能组', 'MATLAB', 'MCP Server', '下载'],
+  )
+  const switches = elements(page.rendered, 'input').filter(node => node.props.type === 'checkbox')
+  assert.equal(switches.length, 39, 'the old Host reports its whole catalog as MATLAB groups')
+
+  switches.at(-1).props.onChange({ target: { checked: false } })
+  await page.settle()
+  buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
+  await page.settle()
+
+  const posted = page.posts.filter(post => post.url.endsWith('/config')).at(-1)
+  const chosen = posted.body.patch.skillGroups
+  assert.equal(chosen.length, 38)
+  // That Host matches skill groups by bare name, so a qualified name would be an
+  // unknown group and fail its remount.
+  assert.ok(chosen.every(name => !name.includes(':')), 'the old Host only understands bare names')
+})

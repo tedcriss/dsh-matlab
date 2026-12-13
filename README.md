@@ -1,14 +1,14 @@
 # dsh-matlab
 
-把 **MathWorks 官方的 MATLAB 能力**接进 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 与 [DSH Desktop](https://github.com/anywhere-labs/dsh-desktop)：
+把 **MathWorks 官方的 MATLAB 与 Simulink 能力**接进 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 与 [DSH Desktop](https://github.com/anywhere-labs/dsh-desktop)：
 
 - **MATLAB MCP Server 工具** — `evaluate_matlab_code`、`run_matlab_file`、`run_matlab_test_file`、`check_matlab_code`、`detect_matlab_toolboxes`，以及两个 `guidelines://` 资源；
 - **MATLAB Agentic Toolkit 技能** — 24 个技能组、158 个 `SKILL.md`（按组按需加载）；
-- 若本机同时装了 Simulink Agentic Toolkit，其技能组与 `--extension-file` 工具扩展也会一并接入。
+- **Simulink Agentic Toolkit 技能** — 15 个技能组、56 个 `SKILL.md`，以及它的 `--extension-file` 工具扩展；与 MATLAB 技能包共用同一个 MCP Server，只是技能组不同。
 
 插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。
 
-> **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时下载 MathWorks MCP Server 并安装 Agentic Toolkit 的最新 Release（不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
+> **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时下载 MathWorks MCP Server 并分别安装 MATLAB 与 Simulink Agentic Toolkit 的最新 Release（不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
 
 > 设计与取舍见 [DESIGN.md](DESIGN.md)。命令与字段速查见下文。商店提交材料（条目 YAML、PR 文案）见 [docs/STORE.md](docs/STORE.md)。
 
@@ -40,6 +40,7 @@ MathWorks 侧       │                                                         
 | MATLAB R2021a 或更新 | 需已在系统上安装；插件按 环境变量 → `PATH` → 注册表 → 安装目录 自动找 |
 | MATLAB MCP Server | v0.16.0 起验证；二进制与工具包都由插件装在 `$DSH_HOME/matlab`，缺失时自动下载；下载的二进制按 GitHub 公布的 `sha256` 校验，不一致拒绝安装 |
 | MATLAB Agentic Toolkit | 由插件把最新 Release 的源码包解压到 `$DSH_HOME/matlab/toolkits`（不读取 `~/.matlab/agentic-toolkits`，不 clone 仓库） |
+| Simulink Agentic Toolkit | 同上，装在同一目录下；它与 MATLAB 技能包共用同一个 MCP Server，只贡献自己的技能组与 `tools/tools.json` 工具扩展 |
 | DSH | **0.2.3-alpha.4 至 0.3.x**（`package.json` 的 `engines.dsh` 声明为 `>=0.2.3-alpha.4 <0.4.0-0`，已按 0.3.0 的插件契约核对）；profile 中需组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
 
 依赖只属于插件自己：`$DSH_HOME/matlab` 是唯一的存放位置。机器上 `~/.matlab/agentic-toolkits` 里的副本（MathWorks 安装器装的）**不会被读取或复用**，所以同一个 MATLAB 不会在 DSH 里出现两份版本不一致的二进制或技能。
@@ -146,15 +147,15 @@ pnpm add file:/path/to/dsh-matlab
 | `mcpServerPath` | 自动 | 指定 `matlab-mcp-server` 可执行文件；留空则发现或下载 |
 | `toolLoading` | `eager` | MCP 工具如何进入工具表：`eager` 全部注册（默认）；`on-demand` 只在提示词里列出工具名，模型用 `mcp__matlab__load_tools` 按需加载 |
 | `startupTimeoutMs` | `0` | 一次连接尝试（含工具发现）的预算；`0` 表示不设整体超时——`initializeMatlabOnStartup` 打开时首次拉起 MATLAB 可能很久 |
-| `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 工具包的最新 Release |
+| `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
 | `githubProxy` | 空（沿用 DSH） | GitHub 加速前缀，例如 `https://gh-proxy.com`；留空则沿用 DSH 已配置的加速（`DSHM_GITHUB_PROXY`，或 DSH 市场“GitHub 加速”里的自定义前缀） |
 | `downloadRegion` | `auto` | `auto` 跟随 DSH 市场选定的区域；`china` 强制中国区线路；`global` 直连。见下文“首次下载” |
 | `provisionTimeoutMs` | `300000` | 单次首次准备（下载二进制或安装工具包）的总预算；它只约束后台任务，不占用启动 |
 | `provisionWaitMs` | `0` | 激活最多等首次准备多久（毫秒）。`0` 表示完全不阻塞启动，准备完成后自动挂载 |
 | `agentName` | `DeepSeek` | MATLAB 命令窗口里显示的 Agent 名（单行、≤ 80 字符） |
-| `toolkitRoots` | `[]` | 额外/替代的工具包目录；给定时优先。指向你自己的副本时，插件不会把它当成可更新/可替换的安装 |
-| `skillGroups` | `[]`（全部） | 要加载的技能组；留空或 `['*']` 加载全部组（MATLAB 工具包为 24 组 / 158 个技能），列出组名则只加载这些组 |
-| `extensionFiles` | `[]` | 额外 MCP 工具定义文件（Simulink 工具包的 `tools/tools.json` 会自动带上） |
+| `toolkitRoots` | `[]` | 额外/替代的工具包目录；给定时优先。指向你自己的副本时，插件不会把它当成可更新/可替换的安装，激活时也不会再自动下载工具包（设置页仍可手动安装） |
+| `skillGroups` | `[]`（全部） | 要加载的技能组，写成 `类型:组名`（例如 `simulink:signal-processing`，类型是 `matlab` 或 `simulink`）；留空或 `['*']` 加载两个工具包的全部组，写裸组名则匹配所有工具包里的同名组（旧版本配置的写法仍然有效） |
+| `extensionFiles` | `[]` | 额外 MCP 工具定义文件（MATLAB 与 Simulink 工具包各自 `mcp-server-extensions` 声明的 `tools.json` 会自动带上） |
 | `watchSkills` | `true` | 工具包变更时热更新技能目录 |
 | `probe` / `probeTimeoutMs` | `true` / `20000` | 连接前做一次 MCP 握手探测 |
 | `statusRoute` | `true` | 提供 `GET /plugin/matlab/status` |
@@ -163,7 +164,7 @@ pnpm add file:/path/to/dsh-matlab
 
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
-- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**技能组开关**（可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待、监视工具包）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
+- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖）；**MATLAB 技能组**与**Simulink 技能组**两个模块（各自是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（加速前缀、下载区域为单行单选、预算、启动等待、监视工具包）。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
 - **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；可以关掉（后台继续），失败可重试。它只是提示，不挡住应用。
 
 设置保存后**立即生效**：页面通过 DSH 的 `settings` 服务写入 profile 补丁，DSH 把 volatile 变更提交给运行中的插件，插件收到 `loader/volatile-update` 后重新挂载受影响的部分（技能目录、MCP 桥）。直接在 `cordis.patch.yml` 里改这些字段效果相同。
@@ -178,19 +179,19 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 
 ### 依赖：检查、下载、清空
 
-设置页里只有一张“依赖”卡片（原来的“更新依赖”和“维护”已合并）。它是一张三列表：**模块 / 本地 Tag / 最新 Tag**。本地列在**进入页面时就有**——MCP Server 用 `--version` 里的 Tag，工具包用安装目录里 `.dsh-matlab-release.json` 记录的 Release Tag（只显示 Tag 本身，不带仓库前缀）；缺失写“未安装”，无法判断写“未知”。最新列在检查之前写“未检查”，检查之后**无论与本地是否相同都给出官方最新 Tag**。
+设置页里只有一张“依赖”卡片（原来的“更新依赖”和“维护”已合并）。它是一张三列表：**模块 / 本地 Tag / 最新 Tag**，模块一列有三行——MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit。本地列在**进入页面时就有**——MCP Server 用 `--version` 里的 Tag，每个工具包用各自安装目录里 `.dsh-matlab-release.json` 记录的 Release Tag（只显示 Tag 本身，不带仓库前缀）；缺失写“未安装”，无法判断写“未知”。最新列在检查之前写“未检查”，检查之后**无论与本地是否相同都给出官方最新 Tag**。
 
 三个按钮：
 
-1. **检查更新**（只读两次很小的探测，不下载）：两者都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。两条探测都走最先可用的加速线路。
-2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后先停掉正在运行的 MCP 桥与技能目录（Windows 不允许替换正在运行的 exe，技能监视器也不该看着目录被重写），**清空**插件自己的那两份产物，再重新下载并挂载最新 Release；进度对话框照常显示。工具包先解压到 `*.incoming`，完整解压成功才就位，二进制是“临时文件 + 原子改名”，且**下载过程中边写边算 SHA-256，与 GitHub 公布的 Release 资产摘要不一致就拒绝安装**（见下文“下载的文件经过校验”）。
+1. **检查更新**（只读三次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。每次探测都走最先可用的加速线路。
+2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后先停掉正在运行的 MCP 桥与技能目录（Windows 不允许替换正在运行的 exe，技能监视器也不该看着目录被重写），**清空**插件自己的那三份产物，再重新下载并挂载最新 Release；进度对话框照常显示，并按工具包分别提示正在下载哪一个。工具包先解压到 `*.incoming`，完整解压成功才就位，二进制是“临时文件 + 原子改名”，且**下载过程中边写边算 SHA-256，与 GitHub 公布的 Release 资产摘要不一致就拒绝安装**（见下文“下载的文件经过校验”）。
 3. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后 MATLAB 工具与技能不可用，需要重新下载。
 
-工具包的版本就是它自己的 Release Tag（`MATK-2026.11.a`），记录在安装目录里的 `.dsh-matlab-release.json`，所以“有更新”是 Tag 不相等，而不是“远端 HEAD 变了”。用 `toolkitRoots` 指向的工具包不会被比较、也不会被替换或删除：那是用户的目录，不是插件的安装。MCP Server 是 semver 比较（`v0.16.0 < v0.17.0`），不会因为镜像晚同步而“降级”。
+工具包的版本就是它自己的 Release Tag（MATLAB 是 `MATK-…`，Simulink 是 `SATK-…`），记录在各自安装目录里的 `.dsh-matlab-release.json`，所以“有更新”是 Tag 不相等，而不是“远端 HEAD 变了”。用 `toolkitRoots` 指向的工具包不会被比较、也不会被替换或删除：那是用户的目录，不是插件的安装。MCP Server 是 semver 比较（`v0.16.0 < v0.17.0`），不会因为镜像晚同步而“降级”。
 
 ## 首次下载：沿用 DSH 的 GitHub 加速
 
-首次启动（本机还没有二进制与工具包）时，插件要从 GitHub 取两样东西：MATLAB MCP Server 的 Release 资产（v0.16.0 为 19.9 MB）与 Agentic Toolkit 最新 Release 的源码包（MATK-2026.11.a 为 3.4 MB，1433 个文件）。这两样在中国大陆直连都很慢——2026-11-10 本机实测 **7 KB/s**，同一时刻经公共前缀是 **250 KB/s**（约 36 倍），直连下载会让 DSH 启动阶段停留几十分钟，表现为“启动保护/恢复助手”而不是可用界面。
+首次启动（本机还没有二进制与工具包）时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（v0.16.0 为 19.9 MB）与两个 Agentic Toolkit 的最新 Release 源码包（MATLAB 的 MATK-2026.11.a 为 3.4 MB、1433 个文件，Simulink 的发布包大小相当）。这些在中国大陆直连都很慢——2026-11-10 本机实测 **7 KB/s**，同一时刻经公共前缀是 **250 KB/s**（约 36 倍），直连下载会让 DSH 启动阶段停留几十分钟，表现为“启动保护/恢复助手”而不是可用界面。
 
 插件因此不自带代理，也不钉死某个镜像，而是**沿用 DSH 已经选好的线路**：
 
@@ -307,26 +308,35 @@ Now you can use DeepSeek to work with MATLAB.
    }
    ```
 
-4. 打开 **设置 → MATLAB**：应能看到阶段、MATLAB 根、MCP Server 版本、实际线路、24 个技能组开关；改几个再保存，日志应出现 `settings applied`，技能目录随之变化（不需要重启）。
+4. 打开 **设置 → MATLAB**：应能看到阶段、MATLAB 根、MCP Server 版本、实际线路、MATLAB 与 Simulink 两个技能组模块；改几个再保存，日志应出现 `settings applied`，技能目录随之变化（不需要重启）。
 
 5. 若启用了插件但本机还没有二进制/工具包：右下角会出现进度对话框，`status.phase` 为 `provisioning`；准备完成后对话框提示就绪，工具与技能自动出现。
 
-6. 在 **设置 → MATLAB → 依赖** 点“检查更新”：三列表应给出本地 Tag 与官方最新 Tag（MCP Server 是 `v0.16.0`，工具包是 `MATK-2026.11.a`；两者相同时最新列也会写出同一个 Tag）。“下载最新依赖”在本地完整且无更新时保持禁用；“清空本地依赖”会先弹确认，确认后两个产物都被删除，再点“下载最新依赖”应能把它们重新装回。
+6. 在 **设置 → MATLAB → 依赖** 点“检查更新”：三列表应给出本地 Tag 与官方最新 Tag（MCP Server 是 `v0.16.0`，MATLAB 工具包是 `MATK-…`，Simulink 工具包是 `SATK-…`；相同时最新列也会写出同一个 Tag）。“下载最新依赖”在本地完整且无更新时保持禁用；“清空本地依赖”会先弹确认，确认后三个产物都被删除，再点“下载最新依赖”应能把它们重新装回。
 
 ## 技能组：默认全部，可按需收窄
 
 技能的**选择单位是“组”**（MathWorks 的 `skills-catalog/<group>`），不是单个文件——这与 MathWorks 给 Amp 的 `amp.skills.path` 完全一致。组名来自工具包的 `manifest.yaml`，也就是 `skills-catalog/` 下的目录名。**默认加载全部组**；想省上下文再按组收窄。
 
-最省事的是 **设置 → MATLAB → 技能组**：一个可上下滚动的两列列表，左列是组名、右列是技能数；点开关后保存即生效，不用重启。标“必需”的组（MATLAB 工具包的 `matlab-core`）勾选框已锁定为选中且禁用，点“全不选”也会保留它——厂商声明每个用户都需要它，页面与 Host 都不允许关闭。想写进配置就用下面三种写法（都在 profile 的 `cordis.patch.yml` 里覆盖 `matlab-agentic` 这一行）：
+最省事的是 **设置 → MATLAB → MATLAB 技能组 / Simulink 技能组**：两个模块都是可上下滚动的两列列表，左列是组名、右列是技能数；点开关后保存即生效，不用重启。每个模块的“全选 / 清空”只作用于自己的工具包，所以关掉一个 Simulink 组不会连带关掉同名的 MATLAB 组。标“必需”的组（Simulink 工具包的 `model-based-design-core`）勾选框已锁定为选中且禁用，点“清空”也会保留它——厂商声明每个用户都需要它，页面与 Host 都不允许关闭。想写进配置就用下面三种写法（都在 profile 的 `cordis.patch.yml` 里覆盖 `matlab-agentic` 这一行）：
 
 ```yaml
-# 1) 默认：加载全部组（MATLAB 工具包 24 组 / 158 个技能）
+# 1) 默认：加载两个工具包的全部组（MATLAB 24 组 / 158 个技能，Simulink 见下表）
 - id: matlab-agentic
 
-# 2) 收窄：只加载列出的组
+# 2) 收窄：只加载列出的组，类型前缀指名属于哪个工具包
 - id: matlab-agentic
   config:
-    skillGroups: [matlab-core, signal-processing, wireless-communications]
+    skillGroups:
+      - matlab:matlab-core
+      - matlab:wireless-communications
+      - simulink:model-based-design-core
+      - simulink:simulink-simulation
+
+# 2b) 裸组名仍然可用：它匹配两个工具包里的同名组（旧版本配置的写法）
+- id: matlab-agentic
+  config:
+    skillGroups: [matlab-core, signal-processing]
 
 # 3) 等价的显式全量写法
 - id: matlab-agentic
@@ -334,9 +344,9 @@ Now you can use DeepSeek to work with MATLAB.
     skillGroups: ['*']
 ```
 
-全量的代价：技能目录常驻约 **8,000 tokens**（158 条 name + 描述，按 DSH 的 500 字符截断实测）；只留 `[matlab-core, signal-processing]` 时约 1.6k tokens。技能越多，模型挑错技能的概率也越高，所以按领域收窄是省 token 的做法。
+全量的代价：MATLAB 技能目录常驻约 **8,000 tokens**（158 条 name + 描述，按 DSH 的 500 字符截断实测），再加上 Simulink 的组；只留 `[matlab-core, signal-processing]` 时约 1.6k tokens。技能越多，模型挑错技能的概率也越高，所以按领域收窄是省 token 的做法。
 
-写错组名会**直接激活失败**，并在报错里列出所有可用组名（避免“静默少装”）。`skillGroups` 里即使漏写必需组，插件也会把它补回来：必需组是厂商的运行时前提，不是可选项。改完需要在插件页把该插件关掉再打开（或重启 DSH Desktop）。
+写错组名会**直接激活失败**，并在报错里列出所有可用组名（避免“静默少装”）；一个工具包还在后台下载时，指向它的组名会先被记成告警而不是失败，等下载完成后自动匹配。`skillGroups` 里即使漏写必需组，插件也会把它补回来：必需组是厂商的运行时前提，不是可选项。改完需要在插件页把该插件关掉再打开（或重启 DSH Desktop）。
 
 ### 各组一览（MATLAB 工具包，2026.11.a）
 
@@ -369,7 +379,27 @@ Now you can use DeepSeek to work with MATLAB.
 | `cloud-solutions` | 1 | MATLAB Drive 共享 |
 | `matlab-programming` | 1 | 函数参数校验 |
 
-Simulink 工具包安装后会出现它自己的组（`model-based-design-core` 等 12 组），同样可以按名字挑选。
+### 各组一览（Simulink 工具包，2026.12.b）
+
+Simulink 技能包的组名有 5 个与 MATLAB 技能包重名（`aerospace`、`code-generation`、`control-systems`、`rf-and-mixed-signal`、`signal-processing`），这正是设置页要分成两个模块、配置里要写 `simulink:` 前缀的原因。下表同样用于**收窄时挑选**。
+
+| 组名 | 技能数 | 典型内容 |
+| --- | --- | --- |
+| `model-based-design-core`（必需） | 12 | 建模、仿真、需求草案与缺陷报告 |
+| `verification-validation-and-test` | 9 | 模型测试、合规检查、Model Advisor、故障注入 |
+| `code-generation` | 8 | 单精度转换、嵌入式代码生成 |
+| `simulink-simulation` | 4 | 仿真输入、Simulation Data Inspector、批量仿真 |
+| `real-time-simulation-and-testing` | 4 | Simulink Real-Time 目标机部署与运行 |
+| `simulink-modeling` | 3 | C/C++ 与 Python 代码集成、数据字典导入 |
+| `model-based-system-engineering` | 3 | System Composer 架构、接口字典、分配、需求 |
+| `control-systems` | 3 | 频响分析与线性化 |
+| `code-verification` | 3 | Polyspace 对生成代码的分析 |
+| `physical-modeling` | 2 | Simscape 多域物理系统 |
+| `simulink-environment-fundamentals` | 1 | 核心环境能力、自带示例模型 |
+| `signal-processing` | 1 | 帧式流式 DSP 模型、多速率、可调滤波器 |
+| `simulink-block-and-blockset-authoring` | 1 | 自定义模块外观（例如动态 SVG 图标） |
+| `aerospace` | 1 | Aerospace Blockset |
+| `rf-and-mixed-signal` | 1 | RF Blockset 电路包络与理想基带 |
 
 ### 如果确实要“按单个技能”挑
 
@@ -398,7 +428,7 @@ New-Item -ItemType Junction -Path C:\matlab-skills\skills-catalog\matlab-solve-o
 curl http://127.0.0.1:<port>/plugin/matlab/status
 ```
 
-`skills` 数组会逐个列出 `{ name, path, skills }`，例如 `{"name":"matlab-core","skills":6}`；全量选择时应为 24 项、合计 158。
+`skills` 数组会逐个列出 `{ name, path, skills }`，例如 `{"name":"matlab-core","skills":6}`；全量选择时 MATLAB 为 24 项 / 158 个技能，Simulink 为 15 项 / 56 个技能。`status.toolkit` 与 `status.toolkitReleases` 各列出两个工具包的目录与 Release Tag。
 
 ## 依赖从哪来：只认 DSH 自己的目录
 
@@ -407,7 +437,8 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 路径 | 内容 |
 | --- | --- |
 | `$DSH_HOME/matlab/bin/matlab-mcp-server.exe` | 从 GitHub Release 下载的 MCP Server |
-| `$DSH_HOME/matlab/toolkits/matlab-agentic-toolkit/` | 从最新 Release 源码包解压的工具包，`.dsh-matlab-release.json` 记着它来自哪个 Tag |
+| `$DSH_HOME/matlab/toolkits/matlab-agentic-toolkit/` | 从最新 Release 源码包解压的 MATLAB 工具包，`.dsh-matlab-release.json` 记着它来自哪个 Tag |
+| `$DSH_HOME/matlab/toolkits/simulink-agentic-toolkit/` | 同上，Simulink 工具包（与 MATLAB 工具包共用同一个 MCP Server） |
 | `$DSH_HOME/matlab/logs/` | MCP Server 与 MATLAB 的日志（`--log-folder`） |
 
 这里没有的，就是没有：不存在“再看看 `~/.matlab/agentic-toolkits`”这一步。这条规则让 DSH 里的版本与机器上别处的副本互不干扰，也让“缺了就下载、要更新就更新”有唯一答案。唯一例外是显式设置的 `mcpServerPath`（你明确指定的可执行文件）与 `toolkitRoots`（你明确指定的目录）——那是用户的选择，不是自动发现。
@@ -418,16 +449,16 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | --- | --- | --- |
 | MATLAB MCP Server 二进制 | ✅ 自动下载官方 Release（19.9 MB，实测 v0.16.0，经加速线路 52 秒） | 离线/内网：手动下载后设 `mcpServerPath` |
 | 5 个 MCP 工具 + 2 个 `guidelines://` 资源 | ✅ 探测即通过 | — |
-| 技能文件落地 | ✅ 自动安装官方工具包的最新 Release 源码包（24 组 / 158 个技能，实测 `MATK-2026.11.a`） | 离线/内网：手动解压后设 `toolkitRoots` |
-| 技能挂载数量 | ✅ 默认全量：24 组 / 158 个（实测） | 想省 token 就在设置页收窄，或写 `skillGroups` |
+| 技能文件落地 | ✅ 自动安装两个官方工具包的最新 Release 源码包（MATLAB 24 组 / 158 个技能，实测 `MATK-2026.11.a`；Simulink 15 组 / 56 个技能，实测 `SATK-2026.12.b`） | 离线/内网：手动解压后设 `toolkitRoots` |
+| 技能挂载数量 | ✅ 默认全量：MATLAB 24 组 / 158 个 + Simulink 15 组 / 56 个 | 想省 token 就在设置页按模块收窄，或写 `skillGroups` |
 | 复用你正在用的 MATLAB 会话（`sessionMode: existing`） | ❌ 需要 MATLAB 侧装 add-on | 跑一次 `<DSH_HOME>/matlab/bin/matlab-mcp-server.exe --setup-matlab --matlab-root=<MATLAB根>`，再在 MATLAB 里 `shareMATLABSession()` |
-| Simulink 技能与 `tools/tools.json` 工具扩展 | ❌ 不会自动安装 Simulink 工具包 | 自行解压后设 `toolkitRoots`（插件只从自己的目录读，不碰安装器那份） |
+| Simulink 技能与 `tools/tools.json` 工具扩展 | ✅ 自动安装 Simulink 工具包，并把它的 `mcp-server-extensions` 一起传给同一个 MCP Server | 离线/内网：手动解压后设 `toolkitRoots`（插件只从自己的目录读，不碰安装器那份） |
 | 记住你在安装器里选的 MATLAB 版本 | ⚠️ 不读安装器记录，按 环境变量 → PATH → 注册表 → 最新安装目录 发现 | 多版本共存时显式设 `matlabRoot` |
 | 遥测默认关闭 | ✅ 默认关闭（`disableTelemetry: true`） | 需要时在设置页取消勾选，或设 `disableTelemetry: false` |
 | 依赖管理 | ✅ 设置页一张卡片：检查更新 / 下载最新依赖 / 清空本地依赖（按 Release Tag 比较，两侧都显示 Tag） | — |
 | 二次启动 | ✅ 复用已下载的二进制与工具包，不再联网（实测 0 次下载） | — |
 
-结论：**MCP 与技能都能完全靠插件跑通，技能默认全量挂载（24 组 / 158 个）**；而“接管当前 MATLAB 会话”和“Simulink”这两条，仍然需要额外一步手动操作。
+结论：**MCP 工具与两套技能都能完全靠插件跑通，技能默认全量挂载（MATLAB 24 组 / 158 个 + Simulink 15 组 / 56 个）**；只有“接管当前 MATLAB 会话”仍然需要额外一步手动操作。
 
 ## 排错
 
@@ -436,10 +467,10 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | `phase: "tools"` 且日志 `probe failed` | 二进制能启动但握手失败：看 `status.probe.stderr`，多为 MATLAB 许可或 `--matlab-root` 指错 |
 | 日志 `matlabRoot does not exist` | `matlabRoot` 指向已卸载版本；清空该字段让其重新发现 |
 | 没有 `mcp__matlab__*` 工具 | profile 未组合 `dsh-mcp-client`，或 `serverName` 与他人冲突（同名实例互斥） |
-| 技能目录里没有 MATLAB 技能 | 未找到工具包；在 设置 → MATLAB 的“依赖”卡片点“下载最新依赖”，或设 `toolkitRoots` |
+| 技能目录里没有 MATLAB / Simulink 技能 | 对应的工具包没找到；在 设置 → MATLAB 的“依赖”卡片点“下载最新依赖”，或设 `toolkitRoots` |
 | 首次启动没有 `mcp__matlab__*` 工具、`status.phase` 是 `provisioning` | 首次准备在后台进行中，约 1～2 分钟后自动挂载；看日志里 `downloading …` / `extracted …` 的进度。想启动即等到完成可设 `provisionWaitMs`（≤60 秒） |
 | 设置页“依赖”里本地 Tag 显示“未知” | 该工具包不是本插件装的（旧版本 `git clone` 的副本，或 `toolkitRoots` 指向的目录），没有记录 Release Tag；前者点一次“下载最新依赖”就会换成带 Tag 的官方发布包 |
-| 误点了“清空本地依赖” | 删除前必须再确认一次；确认后两个产物从 `$DSH_HOME/matlab` 移除，点“下载最新依赖”即可重新装回（`mcpServerPath` / `toolkitRoots` 指向的目录从未被删除） |
+| 误点了“清空本地依赖” | 删除前必须再确认一次；确认后三个产物从 `$DSH_HOME/matlab` 移除，点“下载最新依赖”即可重新装回（`mcpServerPath` / `toolkitRoots` 指向的目录从未被删除） |
 | Windows 下 MATLAB 起不来且无日志 | MATLAB 需要 `WINDIR`；插件已显式透传，若仍失败请检查启动器环境 |
 | Linux 上 `status.matlab.root` 变成 `/usr/local` 这类目录 | 1.2.14 起已修：`PATH` 上的 `matlab` 是软链时先解析真实路径，并要求该目录同时有 `bin/` 与 `toolbox/`，否则继续找 `/usr/local/MATLAB`、`/opt/MATLAB`。旧版本可显式设 `matlabRoot` |
 | Linux 服务器上 MATLAB 工具调用卡住或很慢 | 确认 `displayMode` 是 `nodesktop`（Linux 默认值）。`desktop` 会要求 MATLAB 开一个服务器上没有的窗口；旧版本默认就是 `desktop`，可显式改成 `nodesktop` |
@@ -461,10 +492,10 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 
 ```bash
 pnpm install         # 只为开发：装 @deepseek-ai/cordis，用于激活契约测试
-node --test          # 191 个用例；插件本身无构建步骤、无运行时依赖
+node --test          # 207 个用例；插件本身无构建步骤、无运行时依赖
 
 # 发版：手动触发一次 workflow，由它建 Release 并把同一版本发到 npm
-gh workflow run release.yml -f version=1.2.18
+gh workflow run release.yml -f version=1.3.0
 gh run watch         # 看这次发布跑完（打标签、两个资产、npm 三步都会自检）
 ```
 
@@ -474,7 +505,7 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
 
 - 纯 ESM，`lib/` 即运行时，无需编译；
 - 四个 `@deepseek-ai/*` 依赖都声明为 **optional peer**：它们由 DSH 安装本身提供，若声明成必需依赖，包管理器会去公共 registry 取（`@deepseek-ai/schemastery` 在 npm 上会连带拉取未发布的 DSH 包而安装失败）；
-- 与 MATLAB 有关的用例是**真机集成**：设置了 `MATLAB_MCP_SERVER`，或 `$DSH_HOME/matlab/bin/` 存在时，真的会拉起 MathWorks 服务做一次 MCP 握手，并逐个校验 158 个 `SKILL.md` 是否符合 DSH 的技能 frontmatter 规则；否则自动跳过；
+- 与 MATLAB 有关的用例是**真机集成**：设置了 `MATLAB_MCP_SERVER`，或 `$DSH_HOME/matlab/bin/` 存在时，真的会拉起 MathWorks 服务做一次 MCP 握手，并逐个校验两个工具包里的每个 `SKILL.md`（MATLAB 158 个 + Simulink 56 个）是否符合 DSH 的技能 frontmatter 规则；否则自动跳过；
 - `test/cordis-contract.integration.test.js` 用**真实 Cordis** 激活插件（只替换传输层），因为插件 `apply` 的返回值会被 Cordis 当作 effect 校验——这条契约出错时线上表现是 `TypeError: Invalid effect`；
 - 客户端是**手写的 ESM 模块**（`client/client.js`，调 `window.__ModuleLoader__.load`），没有打包步骤：`dsh.client` 只声明平台与激活顺序，React 由页面模块表提供，样式只用 `--dsw-alias-*` 主题变量；`manifest` 见 `package.json` 的 `dsh.client`；
 - 目录说明：

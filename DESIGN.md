@@ -12,7 +12,7 @@
 
 | 一方 | 已经提供的东西 |
 | --- | --- |
-| MathWorks | `matlab-mcp-server`：一个 stdio MCP 服务，负责启动/复用 MATLAB 并暴露 5 个工具与 2 个资源；`matlab-agentic-toolkit`：24 个技能组、158 个 `SKILL.md`，以及声明技能组的 `manifest.yaml` |
+| MathWorks | `matlab-mcp-server`：一个 stdio MCP 服务，负责启动/复用 MATLAB 并暴露 5 个工具与 2 个资源；`matlab-agentic-toolkit`：24 个技能组、158 个 `SKILL.md`；`simulink-agentic-toolkit`：15 个技能组、56 个 `SKILL.md`，以及自己的 `tools/tools.json` 扩展。两个工具包都声明**同一个** MCP 服务，各自带 `manifest.yaml` |
 | DSH | `@deepseek-ai/dsh-mcp-client`：把任意 MCP 服务的工具注册进 `ctx.tools`，命名 `mcp__<server>__<tool>`；`@deepseek-ai/dsh-skill-filesystem`：扫描若干目录，把 `<root>/<skill>/SKILL.md` 变成会话技能目录 |
 | 用户 | 一个已安装的 MATLAB；依赖由插件自己装在 `$DSH_HOME/matlab` |
 
@@ -323,6 +323,19 @@ DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Sess
 - **不新增 `guidance` 提示段**：DSH 文档明确不鼓励插件往系统提示里加段落；MATLAB 的能力描述应当由 MathWorks 的工具与技能本身承担。
 - **不复制 `working-directory-context`**：`dsh-base` 已经挂载它；插件只是通过 `ctx.workingDirectory.get(session)` 读目录（§4.13）。
 
+### 4.17 第二个工具包：Simulink
+
+MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者声明**同一个** MCP 服务（`matlab/matlab-mcp-server`）：技能不同，工具相同。所以这里不引入第二种连接，只把“一个工具包”推广成“一组工具包”，边界仍是“发现 → 校验 → 挂载”：
+
+- **按类型（`kind`）建模。** `provision.js` 的 `TOOLKIT_SOURCES` 是唯一来源（`matlab` = `MATLAB Agentic Toolkit`，`simulink` = `Simulink Agentic Toolkit`），`TOOLKIT_KINDS` 决定安装、更新检查、删除与页面的顺序。`toolkit.js` 从 `manifest.yaml` 的 `display-name` 与目录名判定 `kind`，因此未来多一个工具包只需要加一条 source，页面与更新逻辑不用改。
+- **缺什么补什么。** 激活时按 `kind` 判断缺哪个工具包，只下载缺的那些；已有 MATLAB 技能包的 profile 升级上来时，只会补 Simulink 那一份。`toolkitRoots` 非空表示用户自己提供目录，此时激活不再自动下载（设置页仍可手动安装），避免同一 `kind` 出现两份目录。
+- **重挂载要带全。** 后台安装完成后重新发现的是**全部**来源（显式目录 + 插件数据目录），而不是只用刚装好那一个目录；否则补装 Simulink 会把已挂载的 MATLAB 技能目录挤掉。这条在测试里固定下来（“installing the missing toolkit keeps the catalog already on disk”）。
+- **组名会重名，选择必须带类型。** 两个工具包各有 `aerospace`、`code-generation`、`control-systems`、`rf-and-mixed-signal`、`signal-processing` 五个同名组。`skillGroups` 因此写 `kind:name`（`simulink:signal-processing`）；裸组名继续接受，含义是“匹配所有工具包里的同名组”，也就是旧版本的语义。页面的开关直接提交 `id`，所以两个模块的“全选 / 清空”互不影响；必需组（Simulink 的 `model-based-design-core`）仍由 Host 强制补回。
+- **一个服务器，两个扩展文件。** 两个工具包的 `mcp-server-extensions` 都进同一个 `--extension-file` 列表，所以 MCP 桥只连一次；技能目录则是每一组一个 root（§2 的理由不变）。
+- **依赖表按行拆开。** 设置页的“依赖”从两行变三行（MCP Server / MATLAB / Simulink），检查更新与下载都按 `kind` 独立执行；“清空本地依赖”删除两个工具包目录与二进制。
+
+限制：`manifest.yaml` 里没有类型字段，`kind` 只能从 `display-name` 与目录名推断；用户自建的裁剪目录因此可能落进 `other`，页面会为它单独显示一个模块，而不是把它当成 MATLAB 的技能组。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
@@ -330,7 +343,7 @@ DSH 0.3.0 换掉了若干插件可见面（执行环境改名 `exec-host`、Sess
 | 失败点 | 行为 | 用户看到 |
 | --- | --- | --- |
 | 发布时两个资产名被并发写入不同字节 | workflow 不覆盖已存在资产（无 `--clobber`），改由先写入者胜出 | 曾经发生一次（v1.2.16：115,858 / 116,144），改用单一发布者后不再有时序窗口 |
-| 找不到工具包 | `autoProvision` 为真则安装最新 Release，否则告警继续 | 日志 + `status.toolkit: []`；工具仍可用 |
+| 找不到工具包 | `autoProvision` 为真则按 `kind` 安装缺失的最新 Release（`toolkitRoots` 非空时不动），否则告警继续 | 日志 + `status.toolkit` 缺一项；工具仍可用 |
 | `skillGroups` 里有未知组 | **激活失败**（配置错误自包含，尽早失败） | 报错里列出所有可用组名 |
 | 找不到 MATLAB | 告警继续，让 MCP 服务自己报错 | `status.matlab: undefined` + 服务 stderr |
 | 二进制缺失 | 后台下载；本次启动的工具稍后挂载 | 日志 `downloading …`；`status.phase: provisioning` → `ready` |

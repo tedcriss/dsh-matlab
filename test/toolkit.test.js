@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { countSkills, discoverToolkits, readToolkit, selectSkillGroups } from '../lib/toolkit.js'
+import { countSkills, discoverToolkits, groupId, readToolkit, selectSkillGroups } from '../lib/toolkit.js'
 
 /** Build one toolkit checkout shaped like MathWorks ships it. */
 async function makeToolkit(parent, name, { manifest, groups, extensions = [] }) {
@@ -120,6 +120,35 @@ test('explicit roots win and unknown explicit roots fail loud', async t => {
   )
 })
 
+test('one catalog per toolkit kind: an explicit checkout wins over the managed copy', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-toolkit-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // The same toolkit in two places: the user's checkout, and the copy the
+  // plugin downloaded earlier. Mounting both would register the same groups and
+  // the same skill names twice, so the user's choice wins.
+  const explicit = await makeToolkit(dir, 'matlab-agentic-toolkit', {
+    manifest: MANIFEST,
+    groups: [{ name: 'core', required: true }],
+  })
+  const managed = join(dir, 'data')
+  await makeToolkit(managed, 'matlab-agentic-toolkit', {
+    manifest: MANIFEST,
+    groups: [{ name: 'core', required: true }],
+  })
+  const toolkits = await discoverToolkits({ explicitRoots: [explicit], dataRoots: [managed] })
+  assert.equal(toolkits.length, 1)
+  assert.equal(toolkits[0].root, explicit)
+
+  // A toolkit the plugin cannot classify is not a kind it may collapse.
+  const neutral = await mkdtemp(join(tmpdir(), 'kit-'))
+  t.after(() => rm(neutral, { recursive: true, force: true }))
+  const otherA = await makeToolkit(neutral, 'alpha', { groups: [{ name: 'a' }] })
+  const otherB = await makeToolkit(neutral, 'beta', { groups: [{ name: 'b' }] })
+  const collected = await discoverToolkits({ explicitRoots: [otherA, otherB] })
+  assert.deepEqual(collected.map(toolkit => toolkit.kind), ['other', 'other'])
+  assert.equal(collected.length, 2)
+})
+
 test('empty selection loads every group, including groups the toolkit does not mark required', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matlab-toolkit-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -133,6 +162,39 @@ test('empty selection loads every group, including groups the toolkit does not m
   // toolkit order, so a future manifest reorder survives an old saved list.
   assert.deepEqual(selectSkillGroups(toolkits, ['extra']).groups.map(group => group.name), ['core', 'extra'])
   assert.deepEqual(selectSkillGroups(toolkits, ['core', 'nope']).unknown, ['nope'])
+})
+
+test('one group name can mean two toolkits, and a stored selection names the one it means', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-toolkit-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // Both toolkits ship groups with the same bare name: `signal-processing`
+  // exists in each catalog, so the stored selection has to qualify it.
+  const matlabRoot = await makeToolkit(dir, 'matlab-agentic-toolkit', {
+    manifest: 'display-name: "MATLAB Agentic Toolkit"\nskill-groups:\n  - name: signal-processing\n    path: skills-catalog/signal-processing\n',
+    groups: [{ name: 'signal-processing' }],
+  })
+  const simulinkRoot = await makeToolkit(dir, 'simulink-agentic-toolkit', {
+    manifest: 'display-name: "Simulink Agentic Toolkit"\nskill-groups:\n  - name: signal-processing\n    path: skills-catalog/signal-processing\n',
+    groups: [{ name: 'signal-processing' }],
+  })
+  const toolkits = [await readToolkit(matlabRoot), await readToolkit(simulinkRoot)]
+
+  assert.deepEqual(toolkits.map(toolkit => toolkit.kind), ['matlab', 'simulink'])
+  assert.deepEqual(toolkits.flatMap(toolkit => toolkit.groups.map(groupId)),
+    ['matlab:signal-processing', 'simulink:signal-processing'])
+
+  // The switch the page writes names exactly one toolkit's group.
+  assert.deepEqual(
+    selectSkillGroups(toolkits, ['simulink:signal-processing']).groups.map(groupId),
+    ['simulink:signal-processing'],
+  )
+  // A bare name is what every release before the Simulink toolkit wrote, and it
+  // keeps meaning every match, so an existing profile does not lose a group.
+  assert.deepEqual(
+    selectSkillGroups(toolkits, ['signal-processing']).groups.map(groupId),
+    ['matlab:signal-processing', 'simulink:signal-processing'],
+  )
+  assert.deepEqual(selectSkillGroups(toolkits, ['matlab:nope']).unknown, ['matlab:nope'])
 })
 
 test('a star selects every group, including one toolkit missing from the installer', async t => {

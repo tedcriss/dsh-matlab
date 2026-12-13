@@ -2,8 +2,9 @@
  * MATLAB Agentic Toolkit binding for DeepSeek Harness.
  *
  * The plugin contributes no MATLAB capability of its own: it resolves the
- * MATLAB MCP Server executable and the MathWorks Agentic Toolkit skill groups,
- * then mounts `@deepseek-ai/dsh-mcp-client` and
+ * MATLAB MCP Server executable and the MathWorks Agentic Toolkit skill groups —
+ * the MATLAB catalog and the Simulink catalog behind the same server — then
+ * mounts `@deepseek-ai/dsh-mcp-client` and
  * `@deepseek-ai/dsh-skill-filesystem` against them.
  *
  * @module dsh-matlab
@@ -66,9 +67,9 @@ export interface ConfigOptions {
   provisionTimeoutMs: number
   /** How long activation may wait for a first-time fetch; 0 fetches in the background. */
   provisionWaitMs: number
-  /** Toolkit checkouts to read skills from; empty uses only the plugin data folder. */
+  /** Toolkit checkouts to read skills from; empty uses only the plugin data folder and lets activation download the missing catalogs. */
   toolkitRoots: string[]
-  /** Skill groups to load; empty loads every group. */
+  /** Skill groups to load as `<kind>:<name>`; empty loads every group, a bare name matches every toolkit. */
   skillGroups: string[]
   /** Extra MCP tool definition files passed as `--extension-file`. */
   extensionFiles: string[]
@@ -86,6 +87,8 @@ export declare const Config: Schema<ConfigOptions>
 
 /** One skill group a toolkit declares. */
 export interface SkillGroup {
+  /** The catalog this group belongs to: `matlab`, `simulink`, or `other`. */
+  readonly kind: 'matlab' | 'simulink' | 'other'
   readonly name: string
   readonly displayName: string
   readonly description: string
@@ -94,6 +97,13 @@ export interface SkillGroup {
   readonly requiresProducts: readonly string[]
   readonly toolkit: string
 }
+
+/**
+ * The name of one skill group as `skillGroups` stores it.
+ * @param group - a group read from a toolkit.
+ * @returns `<kind>:<name>`.
+ */
+export declare function groupId(group: { kind: string; name: string }): string
 
 /** One toolkit checkout. */
 export interface Toolkit {
@@ -108,6 +118,10 @@ export interface Toolkit {
 export interface ToolkitRelease {
   /** Install folder the release was extracted into. */
   readonly root: string
+  /** Which catalog the folder is: `matlab` or `simulink`. */
+  readonly kind: 'matlab' | 'simulink' | 'other'
+  /** The toolkit's own name from its manifest. */
+  readonly displayName: string
   /** Release tag, for example `MATK-2026.11.a`; absent for an unmarked checkout. */
   readonly tag?: string
   readonly installedAt?: string
@@ -158,6 +172,8 @@ export interface ActivationStatus {
     readonly active: boolean
     readonly kind: 'install' | 'update'
     readonly stage: 'idle' | 'toolkit' | 'download' | 'done' | 'failed'
+    /** Which toolkit a `toolkit` stage is fetching. */
+    readonly toolkit?: 'matlab' | 'simulink' | null
     readonly bytes: number
     readonly totalBytes?: number
     readonly route?: string
@@ -171,8 +187,8 @@ export interface ActivationStatus {
     readonly groups: readonly string[]
     readonly extensionFiles: readonly string[]
   }[]
-  /** Which published release the local catalog came from, when it is known. */
-  readonly toolkitRelease?: ToolkitRelease
+  /** Which published release each local catalog came from, when it is known. */
+  readonly toolkitReleases?: readonly ToolkitRelease[]
   readonly skills: readonly { readonly name: string; readonly toolkit: string; readonly path: string; readonly skills: number }[]
   readonly probe?: ProbeResult
   /**
@@ -354,11 +370,12 @@ export interface UpdateStatus {
   readonly error?: string
 }
 
-/** The result of checking both artifacts for newer published versions. */
+/** The result of checking every artifact for newer published versions. */
 export interface UpdatesCheck {
   readonly checkedAt: number
   readonly server: UpdateStatus
-  readonly toolkit: UpdateStatus
+  /** One comparison per toolkit catalog. */
+  readonly toolkits: Record<'matlab' | 'simulink', UpdateStatus>
 }
 
 /**
@@ -433,6 +450,9 @@ export interface ToolkitSource {
 
 /** The toolkit repositories this plugin can install. */
 export declare const TOOLKIT_SOURCES: Readonly<Record<'matlab' | 'simulink', ToolkitSource>>
+
+/** The toolkit kinds this plugin installs, in display order. */
+export declare const TOOLKIT_KINDS: readonly ('matlab' | 'simulink')[]
 
 /**
  * Where one toolkit is installed inside the plugin data folder.
@@ -553,7 +573,8 @@ export declare function readToolkit(
 /**
  * Apply the configured group selection.
  * @param toolkits - discovered toolkits.
- * @param requested - configured group names; empty or `*` selects every group.
+ * @param requested - configured group names, `<kind>:<name>` or a bare name;
+ *   empty or `*` selects every group.
  * @returns selected groups and the names that matched nothing.
  */
 export declare function selectSkillGroups(

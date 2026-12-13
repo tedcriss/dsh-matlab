@@ -2,6 +2,19 @@
 
 本文件是 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 收录所需的全部内容。
 
+> **1.3.0（2026-12-13）：新增 Simulink Agentic Toolkit 支持，尚未提交商店。** 插件现在同时安装
+> MATLAB 与 Simulink 两个工具包（各自独立检查更新），设置页的“依赖”多出 Simulink 一行、技能组拆成
+> “MATLAB 技能组”与“Simulink 技能组”两个模块。线上条目仍是 1.2.x 的描述；下次开 PR 时，`description`
+> 两行都需要补上 Simulink，建议文案（把 §2 的两行追加/替换为）：
+>
+> ```yaml
+>   en: 'Connector for MathWorks'' official MATLAB and Simulink Agentic Toolkit skills and the MATLAB MCP Server. Requires a local MATLAB R2021a or later. The two skill catalogs are enabled per toolkit on the settings page. The toolkits are provided by MathWorks'' official repositories https://github.com/matlab/matlab-agentic-toolkit and https://github.com/matlab/simulink-agentic-toolkit; they call the native MCP server, so your AI works in a fully standardized way. Its HTTP routes require an admitted browser peer. By default (autoProvision) it downloads the MathWorks MCP Server binary and the newest releases of both toolkits on first use; MathWorks telemetry is disabled by default.'
+>   zh: 'MathWorks 官方 MATLAB / Simulink Agentic Toolkit 技能包 + MATLAB MCP Server 连接器。要求本机版本为 MATLAB R2021a 及以上。设置页按工具包分别开关技能组。两个技能包由 MathWorks 官方仓库 https://github.com/matlab/matlab-agentic-toolkit 与 https://github.com/matlab/simulink-agentic-toolkit 提供，调用原生 MCP 服务器，让你的 AI 规范化工作。它的 HTTP 路由需要已认证的浏览器 peer。默认（autoProvision）会在首次使用时下载 MathWorks MCP Server 二进制和两个工具包的最新 Release；MathWorks 遥测默认关闭。'
+> ```
+>
+> 同时这次把“触发率 90% 以上”“完全规范化”两句换成可核实表述（“调用原生 MCP 服务器”），并把 1.2.15
+> 起路由已显式 `auth: 'required'` 的事实写进描述——原条目里“HTTP 路由没有 DSH 访问检查”那句已经过时。
+
 ## 0. 已有 PR 与审查意见（截至 2026-11-16）
 
 | PR | 状态 | 审查结论 | 本次条目如何处理 |

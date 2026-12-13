@@ -73,7 +73,7 @@ function fakeState(overrides = {}) {
     matlab: undefined,
     server: { path: 'C:\\bin\\matlab-mcp-server.exe', source: 'download', version: 'v0.16.0', downloaded: true, route: 'gh-proxy.com' },
     toolkit: [{ root: 'C:\\t', displayName: 'MATLAB', kind: 'matlab', groups: ['core'], extensionFiles: [] }],
-    toolkitRelease: { root: 'C:\\t', tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z', managed: true },
+    toolkitReleases: [{ root: 'C:\\t', kind: 'matlab', displayName: 'MATLAB', tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z', managed: true }],
     github: { region: 'china', regionSource: 'market', proxy: null, proxySource: 'none', routes: ['gh-proxy.com', 'direct'] },
     progress: { active: false, stage: 'idle' },
     skills: [],
@@ -89,8 +89,9 @@ function fakeState(overrides = {}) {
     status,
     progress: { active: false, stage: 'idle', bytes: 0, totalBytes: undefined, route: undefined, startedAt: undefined },
     groups: [
-      { name: 'core', displayName: 'Core', description: '', required: true, skills: 6, toolkit: 'MATLAB', selected: true },
-      { name: 'radar', displayName: 'Radar', description: '', required: false, skills: 4, toolkit: 'MATLAB', selected: false },
+      { id: 'matlab:core', name: 'core', kind: 'matlab', displayName: 'Core', description: '', required: true, skills: 6, toolkit: 'MATLAB', selected: true },
+      { id: 'matlab:radar', name: 'radar', kind: 'matlab', displayName: 'Radar', description: '', required: false, skills: 4, toolkit: 'MATLAB', selected: false },
+      { id: 'simulink:simulink-modeling', name: 'simulink-modeling', kind: 'simulink', displayName: 'Simulink Modeling', description: '', required: false, skills: 3, toolkit: 'Simulink', selected: true },
     ],
     matlab: { root: 'C:\\Program Files\\MATLAB\\R2023b', source: 'registry', exists: true },
     options: {
@@ -128,12 +129,15 @@ test('reports the live state the Settings page renders', () => {
   assert.equal(view.version, '1.1.2')
   assert.equal(view.config.matlabRoot, '')
   assert.equal(view.config.sessionMode, 'auto')
-  assert.equal(view.groups.length, 2)
+  assert.equal(view.groups.length, 3)
   assert.equal(view.groups[0].selected, true)
+  // The switches come from the stored selection, not from the mount: a save is
+  // visible before the catalog is remounted.
+  assert.deepEqual(view.selectedGroups, ['matlab:core', 'matlab:radar', 'simulink:simulink-modeling'])
   assert.equal(view.server.route, 'gh-proxy.com')
   // The page shows which release the local catalog came from; the update table
   // needs it for its "local tag" column.
-  assert.equal(view.toolkitRelease.tag, 'MATK-2026.11.a')
+  assert.equal(view.toolkitReleases[0].tag, 'MATK-2026.11.a')
   assert.deepEqual(view.probe.tools, ['evaluate_matlab_code'])
   assert.deepEqual(view.github.routes, ['gh-proxy.com', 'direct'])
   assert.equal(view.editable, false)
@@ -155,6 +159,9 @@ test('reports a saved field before the remount catches up', () => {
   state.ctx = fakeContext().ctx
   const view = stateView(state)
   assert.deepEqual(view.config.skillGroups, ['radar'])
+  // `radar` plus the required core group; the unlisted Simulink group stays off,
+  // because a saved list means "these groups" for both toolkits.
+  assert.deepEqual(view.selectedGroups, ['matlab:core', 'matlab:radar'])
   assert.equal(view.config.sessionMode, 'nodesktop')
   assert.equal(view.config.matlabRoot, 'C:\\MATLAB\\R2026a')
   // `state.options` still describes the previous activation.
