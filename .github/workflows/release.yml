@@ -182,7 +182,18 @@ jobs:
             echo "$name@$VERSION is already on npm"
             exit 0
           fi
-          npm publish --access public
+          if ! npm publish --access public; then
+            # A previous attempt may have published this exact version and npm
+            # may still be processing it, which makes the version invisible to
+            # a read while a second publish is refused. That is not a failure
+            # when the version turns out to be there.
+            sleep 15
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+              echo "$name@$VERSION was already published by an earlier attempt"
+              exit 0
+            fi
+            exit 1
+          fi
 
       - name: Verify the tag, both assets, and npm
         env:
@@ -191,10 +202,29 @@ jobs:
         run: |
           set -euo pipefail
           name=$(node -p "require('./package.json').name")
-          npm view "$name@$VERSION" version | grep -qx "$VERSION"
-          git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null
-          have=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
-          for asset in $ASSETS; do
-            printf '%s\n' "$have" | grep -qx "$asset" || { echo "missing asset $asset" >&2; exit 1; }
+          # npm answers "being processed" for a minute or two after a publish —
+          # the first trusted-publisher publish took about 90 seconds — so the
+          # read is polled rather than tried once.
+          for attempt in $(seq 1 20); do
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+              echo "npm has $name@$VERSION"
+              break
+            fi
+            if [ "$attempt" = "20" ]; then
+              echo "$name@$VERSION never appeared on npm" >&2
+              exit 1
+            fi
+            echo "npm is still processing $name@$VERSION (${attempt}/20)"
+            sleep 15
           done
-          echo "released $name@$VERSION: tag v$VERSION, both assets, and npm"
+          git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null
+          digests=$(gh release view "v$VERSION" --json assets --jq '.assets[] | "\(.name) \(.digest)"')
+          for asset in $ASSETS; do
+            printf '%s\n' "$digests" | grep -q "^$asset sha256:" || { echo "missing asset $asset" >&2; exit 1; }
+          done
+          # Both names must carry one digest: the store may install either.
+          if [ "$(printf '%s\n' "$digests" | awk '{print $2}' | sort -u | wc -l)" != "1" ]; then
+            echo "the two assets were packed from different bytes" >&2
+            exit 1
+          fi
+          echo "released $name@$VERSION: tag v$VERSION, both assets (one digest), npm"
