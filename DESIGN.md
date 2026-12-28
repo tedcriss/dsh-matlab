@@ -387,6 +387,24 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 
 代价与边界说清楚：代理只支持 `http`/`https`/`socks5` 三种，且不读 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量（那是宿主的决定，插件不替它猜）；系统级代理仍由 DSH 自己的 `fetch` 承载，而本插件只在**用户显式打开开关**时才改用自己这条通道。
 
+### 4.20 面向 DSH 0.4.0：放行声明、自带设置页的声明、以及卸载时的 Fiber 任务
+
+DSH 0.4.0-rc.1 上，`blsc-beijing` 的 `web` profile 启动日志给出的唯一一条与插件有关的错误是：
+
+```
+dsh: skipping profile bundle "dsh-matlab": Error: Plugin dsh-matlab@1.3.9 is incompatible with dsh 0.4.0-rc.1: requirements {"engines.dsh":">=0.2.3-alpha.4 <0.4.0-0"}
+```
+
+0.3.0 时代把上界有针对性地写成 `<0.4.0-0`，所以 0.4 的候选版被拒绝，bundle 根本没加载。逐个核对 `v0.3.0-rc.4`、`v0.4.0-alpha.1`、`v0.4.0-alpha.2`、`v0.4.0-alpha.3` 四组 upgrade guide 后，没有一条落在本插件使用的表面上：`dsh-mcp-client` 的 `StdioConfig`、`dsh-skill-filesystem` 的 `Config`、`settings.describe/update`、`webServer.register` 的 `resource`/`handler`、`loader/volatile-update`、`tools/pre-execute` 与五个客户端槽位都保持原名与形状；被移除的 `dsh-agent-tool-presentation`、workflow/Ralph、旧 Forge、compaction、Session 投影、workspace 存储与 execution-host 接口本插件都没有用。因此这次不是迁移，而是把支持范围扩到 0.4，并把两个 0.4 已稳定、但之前没用上的官方面接进来。
+
+**1）声明范围改为 `>=0.2.3-alpha.4 <0.5.0-0`。** 下界仍是最后实测过的 0.2.3-alpha.4；上界用 `-0` 排掉 0.5 的预发布。范围扩展的依据是 0.4.0-rc.1 的真实运行：Linux `blsc-beijing` 上用 `web-matlab-dev` profile 挂本地 checkout，`/plugin/matlab/status` 返回 `phase: ready`，`MATK-2026.12.a` + `SATK-2026.12.b` 两个工具包、所选 15 组 114 个技能、`matlab-mcp-server v0.17.0`、探测 7 个工具 / 2 个资源，MCP 桥子进程也确实拉起。`/plugin/matlab/config` 的一次保存（revision 0 → 1）完成重挂后仍是 `ready`，技能数不变。
+
+**2）自带设置页的插件要显式关掉 schema 生成页。** 0.4.0 的 `settings.describe()` 给每个条目带 `autoGenerate`，官方 `dsh-settings` 文档要求“自带设置页的插件”在 `ctx.inject(['settings'], ...)` 的子 fiber 里以 effect 注册 `settings.configure({ auto: false }, ctx.fiber)`。本插件早就有专用页（§4.11），却没声明这一句——在会按 schema 生成页面的客户端上会多出一份重复入口。现在 `configureSettingsPresentation(ctx)` 按官方写法在 settings 服务出现时注册，服务晚到或更换也会重新挂；旧 DSH 的 `settings` 没有 `configure` 时什么也不做。实测 0.4.0 上条目描述从默认的 true 变为 `autoGenerate: false`，保存仍走同样的 `settings.update`。
+
+**3）后台任务交给 Cordis 4.3 的 `Fiber.signal` / `Fiber.task`。** 0.4.0 同步了 Cordis 上游的 fiber 任务能力：`fiber.signal` 在卸载开始时 abort，`fiber.task(callback)` 让卸载等待任务 settle。之前（§9）后台下载只靠 `void` 跑着，卸载后继续写盘，并在已经 inactive 的 ctx 上挂子插件；现在 `beginJob` 把 `applyPlan` 放进 `fiber.task`，把 signal 的 abort 转发到同一个 `AbortController`，`applyPlan` 在卸载路径上不再 `remountFromDisk` / `remount`，`mountShutdown` 同时清掉待触发的重挂定时器。`probeMcpServer` 也接受 `signal`：卸载时 kill 探测子进程，已 aborted 的 signal 连进程都不再 spawn（探测本来就是后台诊断）。旧版 Cordis 没有这两个成员，代码用 `typeof` 判断后走原路径，0.3.x 的行为不变。
+
+刻意没跟进的 0.4 新能力：多目录 Workspace、会话全文搜索、辅助模型、Session/PTC 与 execution-host 接口都与“把 MathWorks 的 MCP 工具和技能挂进 DSH”无关；execution host 下 DSH 对未声明 `host` 的 MCP 工具本来就会在策略前报 `HOST_UNSUPPORTED`，插件不改写这个语义。也不把 `workingDirectory.get(session)` 换成新的 `host(session)`：后者是另一个执行主机上的目录，而 MATLAB MCP Server 是本机子进程，传过去只会给它一个它看不到的路径。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
@@ -428,7 +446,8 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 ## 6. 兼容性与版本
 
 - 插件对 DSH 侧只依赖两个公开包：`@deepseek-ai/dsh-mcp-client` 的 `StdioConfig`（`transport/serverName/command/args/env/cwd/toolCallTimeoutMs/toolLoading/startupTimeoutMs/failOnStartupError`）与 `@deepseek-ai/dsh-skill-filesystem` 的 `Config`（`providerName/includeDefaultRoots/customSkillDirs/watch`）。二者都是稳定文档化字段；
-- 支持的 DSH 版本写在 `engines.dsh`（`>=0.2.3-alpha.4 <0.4.0-0`），见 §4.16；已实测的运行时是 `0.2.3-alpha.4`（Windows，MATLAB R2023b）与 `0.3.0-rc.1`（Linux，MATLAB R2025b），两边都能激活到 `phase: ready` 并跑通真实 MCP 调用；
+- 从 DSH 0.4.0 起，插件还按官方范式接了三个**可选**面：用 `settings.configure({ auto: false }, ctx.fiber)` 声明自带设置页（settings 服务没有 `configure` 时跳过）；用 Cordis 4.3 的 `Fiber.signal` / `Fiber.task` 在卸载时中止并等待后台下载（旧版 Cordis 没有这两个成员时回退到原路径）；`probeMcpServer` 接受 fiber signal 以在卸载时结束探测子进程。这三项都有测试，见 §4.20；
+- 支持的 DSH 版本写在 `engines.dsh`（`>=0.2.3-alpha.4 <0.5.0-0`），见 §4.16 与 §4.20；已实测的运行时是 `0.2.3-alpha.4`（Windows，MATLAB R2023b）、`0.3.0-rc.1`（Linux，MATLAB R2025b）与 `0.4.0-rc.1`（Linux，MATLAB R2025b），都能激活到 `phase: ready` 并跑通真实 MCP 调用；
 - 插件自身的版本只在 `package.json` 里写一次：`lib/version.js` 读它，MCP 探测的 `clientInfo` 与状态路由的 `plugin`/`version` 都取自那里，发版时不必改第二处；
 - `peerDependencies` 用 `*`：真实的解析由 DSH 运行时的安装范围（installation scope）提供，写死小版本反而会在 DSH 升级时阻止加载；
 - MATLAB 侧只依赖**文档化的 CLI 与文件格式**：`--matlab-*` 参数、`bin/` 布局、Release 资产名、`manifest.yaml` 的 `skill-groups` / `mcp-server-extensions`、`skills-catalog/<group>/<skill>/SKILL.md`。这些是 MathWorks 公开契约，插件不含版本号判断，因此新版工具包无需改插件；
@@ -461,6 +480,7 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 10. **下载校验**（本机实测，2026-11-11）：经 `gh-proxy.com` 下载 v0.16.0 二进制 19,905,376 字节，摘要 `7c70fdc6…d1883ea` 与 GitHub Release API 公布值一致（`verified: true`），下载 URL 被钉在 `releases/download/v0.16.0/…` 而不是跟随 `latest`；单元测试覆盖摘要不符、Release 公布字节数不足、响应 `content-length` 不足、无法读取元数据时降级为“未校验”、以及镜像代为转述摘要五条路径。工具包源码包（3,359,163 字节 / 1433 文件）经同一前缀安装成功，`content-length` 缺失时结构与 CRC 校验仍通过。
 11. **跨 DSH 版本与跨平台**（2026-12-13 实测）：`0.3.0-rc.1`（Linux，MATLAB R2025b）上以 Release 包安装后启动 `web` profile，`/plugin/matlab/status` 返回 `phase: ready`、24 个技能组、工具包 `MATK-2026.11.b`、服务 `matlab-mcp-server v0.16.2`、探测 5 工具 + 2 资源；同一版本在 `0.2.3-alpha.4`（Windows，MATLAB R2023b）上激活并完成真实 MATLAB 调用。未认证请求在两边都是 401（§4.16 第 3 点）。
 12. **代理、取消与“只换有更新的”**（2026-12-13 实测）：经 `http://192.168.6.1:38151` 与 `socks5://192.168.6.1:38152` 各下载一次 v0.17.0 二进制（20,062,048 字节，`verified: true`，SHA-256 与 Release 公布值一致），并经同一代理安装 MATLAB 工具包（1600 个文件）；同一代理下 `releases/latest` 探测与 Release 资产列表都能读到（`source: api`）。`test/proxy.test.js` 用进程内的 CONNECT 代理与 SOCKS5 代理覆盖握手、认证、重定向重开隧道、拒绝隧道与中途 abort；`test/provision.test.js` / `test/release.test.js` 覆盖“取消后 `*.incoming`/`*.download` 被删除且旧版本完好”“`beforeReplace` 只在校验通过后调用”“回调拒绝替换时旧版本存活”；`test/activate.test.js` 覆盖“只替换 outdated 的那一个”“缺什么装什么”“全都最新时 `upToDate` 且不发请求”与取消路由的 202/409；`test/client-page.test.js` 覆盖代理开关隐藏加速配置、地址为空时保存被拦下、以及依赖节里的取消按钮会发到宿主。
+13. **DSH 0.4.0-rc.1 兼容与卸载生命周期**（2026-12-28 实测，Linux `blsc-beijing`）：用本地 checkout 建 `web-matlab-dev` profile，`/plugin/matlab/status` 为 `phase: ready`，两个工具包 `MATK-2026.12.a` / `SATK-2026.12.b`、15 组 114 个技能、服务 `matlab-mcp-server v0.17.0`、探测 7 工具 + 2 资源，MCP 桥与服务器子进程都在；一条 `/plugin/matlab/config` 保存（revision 0 → 1）后的重挂仍为 `ready` 且技能数不变；实机日志确认 `fiber.task`、`fiber.signal` 与 `settings.configure` 存在并生效，设置描述符的 `autoGenerate` 为 `false`。`node --test` 共 254 项，251 通过、0 失败、3 跳过（需真实 MATLAB MCP Server 或 devDependency 的集成项）。0.4.0 的新增卸载语义由 `test/activate.test.js` 的“Cordis fiber task”用例与 `test/probe.test.js` 的 abort 用例固定。
 
 ## 9. 已知限制与后续方向
 
@@ -471,7 +491,7 @@ MathWorks 把 MATLAB 与 Simulink 的技能包分成两个仓库，却让两者�
 - **加速路线跟随 DSH，不另建配置中心**：插件读 DSH 市场持久化的区域与前缀，也接受 `DSHM_GITHUB_PROXY` 与自己的 `githubProxy`（见 §4.10）。若 DSH 将来改变市场状态的存放位置或字段名，插件会退化为“直连 + 配置前缀可用”，不会因此无法启动；反过来说，插件不会把自己的线路写回市场状态，两边的写入权仍归 DSH。
 - **代理只认显式开关**（§4.19）：`useProxy` 打开时用 `proxyUrl` 指定的 http(s)/socks5 代理；插件**不读** `HTTP_PROXY`/`HTTPS_PROXY`，也不探测系统代理——那是宿主的领域，插件只在用户明确要求时改用自己的通道。三种协议之外的代理（socks4、PAC 脚本）不支持。
 - **首次启动有一段“工具还没出现”的窗口**：获取在后台（本机实测二进制 52 秒、工具包 2.4 秒），期间模型看不到 MATLAB 工具与技能，`status.phase` 为 `provisioning`。这是为了不越过 DSH Desktop 的 60 秒启动上限（§4.7）；想让首次启动等到完成，用 `provisionWaitMs`（但必须 ≤ 60 秒）。若将来 DSH 提供“安装期预置”或“就绪前阻塞但不判失败”的机制，这一段应该交给它。
-- **后台挂载依赖 Cordis 的延迟 `ctx.plugin`**：插件被卸载后后台任务若仍在跑，挂载会以 “inactive context” 失败并被记录为 `status.error`，不会污染进程；成功路径已由 `test/activate.test.js` 的“never holds activation”用例覆盖。
+- **后台挂载依赖 Cordis 的延迟 `ctx.plugin`**：DSH 0.4.0 起用 `Fiber.task` / `Fiber.signal` 在卸载时中止并等待后台下载（§4.20），任务不会再在 inactive ctx 上挂子插件；没有这两个成员的老 Cordis 仍是原行为——后台挂载会以 “inactive context” 失败并被记录为 `status.error`，但不会污染进程。成功路径已由 `test/activate.test.js` 的“never holds activation”用例覆盖。
 - **设置页的字段集合等于 volatile 集合**：想从页面改一个字段，就得把它标成 `.volatile()`，代价是该字段的变更不再走“重启插件”的默认语义，而由本插件自己重挂（§4.11）。这是有意的交换：页面要即时生效，就必须自己承担重挂的正确性，而重挂路径有测试覆盖；若将来某个字段需要“重启才生效”的语义，就别把它放进页面。
 - **进度对话框可以取消**（§4.18）：取消只中止这一次传输，删掉未完成的临时文件，已安装的版本与正在运行的连接都不动；关掉对话框仍然只是隐藏，后台继续。
 - **stdio 路径上多一个桥进程**（§4.13）：只改 initialize，其余透传；如果将来 DSH 的 MCP 客户端支持 `clientInfo.title`，这个桥应当直接删掉。

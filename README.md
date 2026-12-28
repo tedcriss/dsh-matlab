@@ -42,7 +42,7 @@ MathWorks 侧       │                                                         
 | MATLAB MCP Server | v0.16.0 起验证；二进制与工具包都由插件装在 `$DSH_HOME/matlab`，缺失时自动下载；下载的二进制按 GitHub 公布的 `sha256` 校验，不一致拒绝安装 |
 | MATLAB Agentic Toolkit | 由插件把最新 Release 的源码包解压到 `$DSH_HOME/matlab/toolkits`（不读取 `~/.matlab/agentic-toolkits`，不 clone 仓库） |
 | Simulink Agentic Toolkit | 同上，装在同一目录下；它与 MATLAB 技能包共用同一个 MCP Server，只贡献自己的技能组与 `tools/tools.json` 工具扩展 |
-| DSH | **0.2.3-alpha.4 至 0.3.x**（`package.json` 的 `engines.dsh` 声明为 `>=0.2.3-alpha.4 <0.4.0-0`，已按 0.3.0 的插件契约核对）；profile 中需组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
+| DSH | **0.2.3-alpha.4 至 0.4.x**（`package.json` 的 `engines.dsh` 声明为 `>=0.2.3-alpha.4 <0.5.0-0`，已按 0.4.0-rc.1 的插件契约核对）；profile 中需组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
 
 依赖只属于插件自己：`$DSH_HOME/matlab` 是唯一的存放位置。机器上 `~/.matlab/agentic-toolkits` 里的副本（MathWorks 安装器装的）**不会被读取或复用**，所以同一个 MATLAB 不会在 DSH 里出现两份版本不一致的二进制或技能。
 

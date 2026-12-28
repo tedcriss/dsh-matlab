@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 
-import { activate, STATUS_PATH } from '../lib/activate.js'
+import { activate, configureSettingsPresentation, STATUS_PATH } from '../lib/activate.js'
 import { API_PATHS } from '../lib/api.js'
 import { resolveOptions } from '../lib/options.js'
 import { VERSION } from '../lib/version.js'
@@ -1580,4 +1580,88 @@ test('the download action leaves a toolkit the user supplied in place', async t 
   assert.deepEqual(installs, ['simulink'], 'only the missing toolkit is downloaded')
   assert.equal(await exists(explicitMatlab), true, 'the user-supplied catalog must survive')
   assert.deepEqual(view.toolkitReleases.map(release => release.kind), ['matlab', 'simulink'])
+})
+
+test('declares its own settings page when the settings service arrives', () => {
+  const injections = []
+  const configured = []
+  const disposers = []
+  const owner = { id: 'matlab-agentic-fiber' }
+  configureSettingsPresentation({
+    fiber: owner,
+    inject: (deps, callback) => injections.push({ deps, callback }),
+  })
+  assert.deepEqual(injections.map(entry => entry.deps), [['settings']])
+
+  let effectDisposer
+  injections[0].callback({
+    settings: {
+      configure: (presentation, fiber) => {
+        configured.push({ presentation, fiber })
+        return () => disposers.push('configure')
+      },
+    },
+    effect: (factory, label) => {
+      assert.match(String(label), /settings page/u)
+      effectDisposer = factory()
+      assert.equal(typeof effectDisposer, 'function')
+      return effectDisposer
+    },
+  })
+  assert.deepEqual(configured, [{ presentation: { auto: false }, fiber: owner }])
+  effectDisposer()
+  assert.deepEqual(disposers, ['configure'])
+})
+
+test('a settings service without configure leaves activation unchanged', () => {
+  let callback
+  configureSettingsPresentation({
+    inject: (_deps, injected) => { callback = injected },
+  })
+  assert.doesNotThrow(() => callback({
+    settings: {},
+    effect: factory => factory(),
+  }))
+  assert.doesNotThrow(() => configureSettingsPresentation({}))
+})
+
+test('a Cordis fiber task ties a background fetch to the plugin lifetime', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const { ctx, mounts } = fakeContext()
+  const controller = new AbortController()
+  const tasks = []
+  ctx.fiber = {
+    signal: controller.signal,
+    task: callback => {
+      const task = Promise.resolve(callback())
+      tasks.push(task)
+      return task
+    },
+  }
+  let receivedSignal
+  const status = await activate(ctx, baseConfig({ autoProvision: true }), {
+    ...seams(binary),
+    installToolkit: options => {
+      receivedSignal = options.signal
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
+      })
+    },
+  })
+
+  assert.equal(status.phase, 'provisioning')
+  assert.equal(tasks.length, 1, 'the background fetch runs as a fiber task')
+  assert.ok(receivedSignal instanceof AbortSignal, 'the fetch receives an abort signal')
+
+  controller.abort()
+  await tasks[0]
+  assert.equal(status.progress.stage, 'cancelled')
+  assert.equal(status.progress.active, false)
+  assert.equal(status.phase, 'ready')
+  assert.equal(mounts.length, 0, 'an unloading fiber must not mount a child')
 })
