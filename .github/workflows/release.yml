@@ -253,17 +253,17 @@ jobs:
           name=$(node -p "require('./package.json').name")
           # npm answers "being processed" after a publish. A dependency bundle
           # makes the tarball ~42 MB, and the registry may take much longer than
-          # the old few-minute window to expose it; poll for up to 15 minutes.
-          for attempt in $(seq 1 60); do
+          # the old few-minute window to expose it; poll for up to 40 minutes.
+          for attempt in $(seq 1 160); do
             if npm view "$name@$VERSION" version >/dev/null 2>&1; then
               echo "npm has $name@$VERSION"
               break
             fi
-            if [ "$attempt" = "60" ]; then
+            if [ "$attempt" = "160" ]; then
               echo "$name@$VERSION never appeared on npm" >&2
               exit 1
             fi
-            echo "npm is still processing $name@$VERSION (${attempt}/60)"
+            echo "npm is still processing $name@$VERSION (${attempt}/160)"
             sleep 15
           done
           git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null
