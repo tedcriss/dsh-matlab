@@ -413,6 +413,28 @@ dsh: skipping profile bundle "dsh-matlab": Error: Plugin dsh-matlab@1.3.9 is inc
 
 刻意没跟进的 0.4 新能力：多目录 Workspace、会话全文搜索、辅助模型、Session/PTC 与 execution-host 接口都与“把 MathWorks 的 MCP 工具和技能挂进 DSH”无关；execution host 下 DSH 对未声明 `host` 的 MCP 工具本来就会在策略前报 `HOST_UNSUPPORTED`，插件不改写这个语义。也不把 `workingDirectory.get(session)` 换成新的 `host(session)`：后者是另一个执行主机上的目录，而 MATLAB MCP Server 是本机子进程，传过去只会给它一个它看不到的路径。
 
+### 4.21 发布包内置 Windows x64 / Linux x64 依赖
+
+用户第一次安装插件后不应先遇到一次必须联网的三件依赖下载。发布流程因此在 GitHub Actions 的 `npm pack` **之前**把依赖放进同一个发布包；Windows x64 与 Linux x64 的安装开箱可用，其他平台（macOS、arm64 等）不打包，继续由插件在首次运行时下载。打包件不是不可变的第二套安装：它们被复制到普通的 `$DSH_HOME/matlab` 数据目录后，清空、检查更新、下载最新依赖都按原路径工作。
+
+**打包阶段。** 新增 [scripts/bundle-dependencies.mjs](../scripts/bundle-dependencies.mjs)，`.github/workflows/release.yml` 在打标签之后、`npm pack` 之前运行 `node scripts/bundle-dependencies.mjs --out bundle --mode direct`；脚本复用生产的 `resolveOptions` / `resolveDownloadRoute` / `directFetch`（或 `createProxyFetch`）/`downloadMcpServer` / `installToolkit`，所以打包时的下载校验与运行时完全相同。只下载 `BUNDLED_PLATFORMS = ['win32-x64', 'linux-x64']` 的服务器二进制，并要求 `verified: true`（GitHub 公布的 SHA-256 对得上）才继续；工具包只下载一次——它们是纯文本，跨两个平台共用。输出布局：
+
+```text
+bundle/manifest.json
+bundle/shared/toolkits/matlab-agentic-toolkit/…
+bundle/shared/toolkits/simulink-agentic-toolkit/…
+bundle/win32-x64/bin/matlab-mcp-server.exe
+bundle/linux-x64/bin/matlab-mcp-server
+```
+
+`manifest.json` 记录 `format`、包版本、平台清单、每个二进制的 tag / 大小 / `sha256`，以及两个工具包的 Release Tag 与文件数。实测本次 bundle 未压缩 105,502,700 字节，`npm pack` 后约 41.6 MB；workflow 会校验 `package/bundle/manifest.json`、两个平台二进制和两个 `.dsh-matlab-release.json` 均在包内，并把原有 512 KB 上限改成 200 MiB（旧上限只适用于无依赖的纯代码包）。`package.json` 的 `files` 增加 `bundle/**`，`.gitignore` 忽略生成目录；GitHub Release 的两个资产名和 npm 仍来自同一次 `npm pack`，字节相同。
+
+**运行时播种。** 新增 [lib/bundled.js](../lib/bundled.js)：`BUNDLED_PLATFORMS` 只有 `win32-x64` 与 `linux-x64`；`bundledPlatformKey()` 对其他平台/架构返回 `undefined`。`stageBundledDependencies()` 在 `activate()` 中、发现工具包与二进制之前调用（仅 `autoProvision: true`）：按包内的 `bundle/<platform-arch>` 与 `bundle/shared` 把缺失的 server 复制到 `<dataRoot>/bin`、缺失的两个工具包复制到 `<dataRoot>/toolkits`。所有复制先写同目录的 `.bundle-incoming-<pid>` 再原子改名；已存在的目标一律跳过，绝不覆盖用户下载的更新版本。若清单、源文件或复制损坏，激活只记 warning，继续走原来的缺失探测与网络下载。
+
+**一次播种，之后是普通依赖。** 成功后在 `<dataRoot>/.matlab-bundle-seed.json` 写入 `{ version, platform }`；同一包版本再次激活不会重复播种，因此用户点“清空本地依赖”后，下一次启动不会静默把旧包内的文件搬回来（`autoProvision` 仍会像以前一样从网络补齐缺失，或用户手动“下载最新依赖”）。升级到新的插件版本时版本不匹配，可以再次补齐缺失文件，但仍不覆盖已有文件。播种日志写明 `prepared bundled MATLAB dependencies for <platform-arch> (…)`；`removeArtifacts()` 只删除 bin / toolkits，不删除 seed marker。
+
+**未打包平台。** `darwin-x64`、`darwin-arm64`、`linux-arm64`、`win32-arm64` 等没有 `bundle/<key>` 或不在 `BUNDLED_PLATFORMS`：`stageBundledDependencies()` 返回 `unsupported-platform`，不创建 marker、不改动数据目录，激活继续使用既有的后台首次下载。Windows 与 Linux 的 x64 包内工具包相同，所以体积只有两份服务器二进制加一份共享 catalogs。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
@@ -488,12 +510,14 @@ dsh: skipping profile bundle "dsh-matlab": Error: Plugin dsh-matlab@1.3.9 is inc
 10. **下载校验**（本机实测，2026-11-11）：经 `gh-proxy.com` 下载 v0.16.0 二进制 19,905,376 字节，摘要 `7c70fdc6…d1883ea` 与 GitHub Release API 公布值一致（`verified: true`），下载 URL 被钉在 `releases/download/v0.16.0/…` 而不是跟随 `latest`；单元测试覆盖摘要不符、Release 公布字节数不足、响应 `content-length` 不足、无法读取元数据时降级为“未校验”、以及镜像代为转述摘要五条路径。工具包源码包（3,359,163 字节 / 1433 文件）经同一前缀安装成功，`content-length` 缺失时结构与 CRC 校验仍通过。
 11. **跨 DSH 版本与跨平台**（2026-12-13 实测）：`0.3.0-rc.1`（Linux，MATLAB R2025b）上以 Release 包安装后启动 `web` profile，`/plugin/matlab/status` 返回 `phase: ready`、24 个技能组、工具包 `MATK-2026.11.b`、服务 `matlab-mcp-server v0.16.2`、探测 5 工具 + 2 资源；同一版本在 `0.2.3-alpha.4`（Windows，MATLAB R2023b）上激活并完成真实 MATLAB 调用。未认证请求在两边都是 401（§4.16 第 3 点）。
 12. **代理、取消与“只换有更新的”**（2026-12-13 实测）：经 `http://192.168.6.1:38151` 与 `socks5://192.168.6.1:38152` 各下载一次 v0.17.0 二进制（20,062,048 字节，`verified: true`，SHA-256 与 Release 公布值一致），并经同一代理安装 MATLAB 工具包（1600 个文件）；同一代理下 `releases/latest` 探测与 Release 资产列表都能读到（`source: api`）。`test/proxy.test.js` 用进程内的 CONNECT 代理与 SOCKS5 代理覆盖握手、认证、重定向重开隧道、拒绝隧道与中途 abort；`test/provision.test.js` / `test/release.test.js` 覆盖“取消后 `*.incoming`/`*.download` 被删除且旧版本完好”“`beforeReplace` 只在校验通过后调用”“回调拒绝替换时旧版本存活”；`test/activate.test.js` 覆盖“只替换 outdated 的那一个”“缺什么装什么”“全都最新时 `upToDate` 且不发请求”与取消路由的 202/409；`test/client-page.test.js` 覆盖下载方式三段控、按所选方式只显示自己的字段、必填校验、隐藏字段不随补丁发送，以及依赖节里的取消按钮会发到宿主。
-13. **DSH 0.4.0-rc.1 兼容与卸载生命周期**（2026-12-28 实测，Linux `blsc-beijing`）：用本地 checkout 建 `web-matlab-dev` profile，`/plugin/matlab/status` 为 `phase: ready`，两个工具包 `MATK-2026.12.a` / `SATK-2026.12.b`、15 组 114 个技能、服务 `matlab-mcp-server v0.17.0`、探测 7 工具 + 2 资源，MCP 桥与服务器子进程都在；一条 `/plugin/matlab/config` 保存（revision 0 → 1）后的重挂仍为 `ready` 且技能数不变；实机日志确认 `fiber.task`、`fiber.signal` 与 `settings.configure` 存在并生效，设置描述符的 `autoGenerate` 为 `false`。本轮（2026-12-29）`node --test` 共 249 项，249 通过、0 失败、0 跳过（`test/` 下的真实 MATLAB 集成项也未触发跳过条件；下载实机测试单独由第 14 条覆盖）。0.4.0 的新增卸载语义由 `test/activate.test.js` 的“Cordis fiber task”用例与 `test/probe.test.js` 的 abort 用例固定。
+13. **DSH 0.4.0-rc.1 兼容与卸载生命周期**（2026-12-28 实测，Linux `blsc-beijing`）：用本地 checkout 建 `web-matlab-dev` profile，`/plugin/matlab/status` 为 `phase: ready`，两个工具包 `MATK-2026.12.a` / `SATK-2026.12.b`、15 组 114 个技能、服务 `matlab-mcp-server v0.17.0`、探测 7 工具 + 2 资源，MCP 桥与服务器子进程都在；一条 `/plugin/matlab/config` 保存（revision 0 → 1）后的重挂仍为 `ready` 且技能数不变；实机日志确认 `fiber.task`、`fiber.signal` 与 `settings.configure` 存在并生效，设置描述符的 `autoGenerate` 为 `false`。本轮（2026-12-29）`node --test` 共 257 项，257 通过、0 失败、0 跳过（`test/` 下的真实 MATLAB 集成项也未触发跳过条件；下载实机测试单独由第 14 条覆盖）。0.4.0 的新增卸载语义由 `test/activate.test.js` 的“Cordis fiber task”用例与 `test/probe.test.js` 的 abort 用例固定。
 
 14. **下载实机测试：实际清除已有依赖后重新下载**（2026-12-29）：新增 `scripts/download-live.mjs` 与 `npm run test:download`。脚本把 `<DSH_HOME>/matlab` 改名成备份、确认清空后，用生产代码与真实网络重新下载并核验 MCP Server 二进制、`--version`、两个工具包的 `.dsh-matlab-release.json` 与 `discoverToolkits()`；成功才删备份，失败则清掉半成品并恢复原安装。
     - **Linux `blsc-beijing`**：停止 `dsh.service` 后，对真实 `/home/dsh/.dsh/matlab`（原有依赖）执行 `--mode prefix --prefix https://gh-proxy.com`，返回 `clearedExisting: true`、`routes: ["https://gh-proxy.com"]`。重新下载 `matlab-mcp-server v0.18.0`（linux-x64，20,402,336 字节，`verified: true`）、MATLAB 工具包 `MATK-2026.12.b`（1628 个文件，24 组）、Simulink 工具包 `SATK-2026.12.c`（2132 个文件，15 组）；随后重启服务并确认 `dsh.service` 为 active。
     - **Windows（本机临时 DSH_HOME，先复制已有 4589 个文件 / 约 83 MB 的 `matlab` 目录）**：`--mode proxy --proxy http://192.168.6.1:38151` 返回 `clearedExisting: true`，重新下载 `matlab-mcp-server v0.18.0`（windows-x64，21,079,904 字节）、`MATK-2026.12.b`（1628 个文件，24 组）、`SATK-2026.12.c`（2132 个文件，15 组）。这次 GitHub API 经该代理返回 403，因此二进制 `verified: false`（版本仍由 `--version` 读到），但下载与安装完整通过。作为错误路径的实际演练，Windows 经 `gh-proxy.com` 的 prefix 尝试两次都在 20 秒响应头 / 30 秒无数据看门狗处失败（一次是工具包头超时，一次是收到 3,689,826 字节后停住），每次脚本都恢复了原安装；没有跨线路回退，说明“失败即报错并可恢复”与单路线约束同时成立。
     - 单元测试新增：`test/github.test.js`（三模式/唯一路线）、`test/options.test.js`（迁移与必填）、`test/download-hint.test.js`（中文建议）、`test/http.test.js`（directFetch 不经过全局 fetch）、`test/api.test.js`（errorHint/hint）、`test/client-page.test.js`（三段控、字段可见性、保存补丁、错误提示顺序）。
+
+15. **发布包内置平台依赖**（2026-12-29 实测）：`scripts/bundle-dependencies.mjs --out bundle --mode prefix --prefix https://gh-proxy.com` 在 Linux 上真实下载并校验了三件依赖，生成 105,502,700 字节的 `bundle/`（共享工具包 + 两个平台二进制；manifest 见 §4.21）。`npm pack` 产物 41,579,786 字节，仍包含 3802 个条目；旧的 512 KB 上限已改为 200 MiB。`stageBundledDependencies()` 对真实 bundle 在临时数据目录返回 `seeded: true`、`staged: ["server","matlab-toolkit","simulink-toolkit"]`，生成的 seed marker 版本与平台正确。单元测试（`test/bundled.test.js`、`test/activate.test.js` 新增用例）固定：只支持 win32-x64 / linux-x64；播种一次后清空不会被同版本重新恢复；已存在文件不会被覆盖；新插件版本可补齐缺失；缺失清单源文件会失败而不写 marker；未打包平台返回 `unsupported-platform` 且不写本地目录。`test/workflow.test.js` 固定 workflow 在 `npm pack` 前运行 bundle 脚本并校验两个平台二进制与共享工具包。
 
 ## 9. 已知限制与后续方向
 
@@ -503,7 +527,7 @@ dsh: skipping profile bundle "dsh-matlab": Error: Plugin dsh-matlab@1.3.9 is inc
 - **Simulink 只是顺带支持**：检测到 Simulink 工具包时会加载其技能组与 `tools/tools.json` 扩展；未做针对 Simulink 的专门验证（本机未安装 Simulink）。
 - **下载路线由用户显式选择，不读市场 / 环境路线**（§4.10）：三种模式 `direct` / `prefix` / `proxy` 各自只有一条路线，没有回退链、测速排名、区域、市场 `state.json` 或 `DSHM_GITHUB_PROXY` 选路；旧的 `useProxy` / `downloadRegion` 只为迁移保留。这样同一个问题只有一个答案，也不会因为 DSH 市场状态格式变化而“插件坏了”。
 - **代理只认显式模式**（§4.19）：只有 `downloadMode: 'proxy'` 才解析并使用 `proxyUrl` 指定的 http(s)/socks5 代理；插件**不读** `HTTP_PROXY`/`HTTPS_PROXY` 作为自己的路线，也不探测系统代理。`direct` / `prefix` 使用 socket 级直连传输，因此也不会被 DSH 0.4 对全局 `fetch` 的环境代理包装影响。三种协议之外的代理（socks4、PAC 脚本）不支持。
-- **首次启动有一段“工具还没出现”的窗口**：获取在后台（本机实测二进制 52 秒、工具包 2.4 秒），期间模型看不到 MATLAB 工具与技能，`status.phase` 为 `provisioning`。这是为了不越过 DSH Desktop 的 60 秒启动上限（§4.7）；想让首次启动等到完成，用 `provisionWaitMs`（但必须 ≤ 60 秒）。若将来 DSH 提供“安装期预置”或“就绪前阻塞但不判失败”的机制，这一段应该交给它。
+- **首次启动有一段“工具还没出现”的窗口**：Windows x64 / Linux x64 的 Release 包在首次激活时从包内复制依赖，通常无需网络（§4.21）；未打包平台或清空后重新获取时，下载仍在后台（历史实测二进制 52 秒、工具包 2.4 秒），期间模型看不到 MATLAB 工具与技能，`status.phase` 为 `provisioning`。这是为了不越过 DSH Desktop 的 60 秒启动上限（§4.7）；想让首次启动等到完成，用 `provisionWaitMs`（但必须 ≤ 60 秒）。
 - **后台挂载依赖 Cordis 的延迟 `ctx.plugin`**：DSH 0.4.0 起用 `Fiber.task` / `Fiber.signal` 在卸载时中止并等待后台下载（§4.20），任务不会再在 inactive ctx 上挂子插件；没有这两个成员的老 Cordis 仍是原行为——后台挂载会以 “inactive context” 失败并被记录为 `status.error`，但不会污染进程。成功路径已由 `test/activate.test.js` 的“never holds activation”用例覆盖。
 - **设置页的字段集合等于 volatile 集合**：想从页面改一个字段，就得把它标成 `.volatile()`，代价是该字段的变更不再走“重启插件”的默认语义，而由本插件自己重挂（§4.11）。这是有意的交换：页面要即时生效，就必须自己承担重挂的正确性，而重挂路径有测试覆盖；若将来某个字段需要“重启才生效”的语义，就别把它放进页面。
 - **进度对话框可以取消**（§4.18）：取消只中止这一次传输，删掉未完成的临时文件，已安装的版本与正在运行的连接都不动；关掉对话框仍然只是隐藏，后台继续。

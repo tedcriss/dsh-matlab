@@ -9,7 +9,7 @@
 
 插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。
 
-> **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时下载 MathWorks MCP Server 并分别安装 MATLAB 与 Simulink Agentic Toolkit 的最新 Release（不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
+> **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时补齐 MathWorks MCP Server 与 MATLAB / Simulink Agentic Toolkit 最新 Release（Windows x64 / Linux x64 的发布包内置这些依赖，首次激活直接复制；其他平台下载；不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
 
 > 设计与取舍见 [DESIGN.md](DESIGN.md)。命令与字段速查见下文。商店提交材料（条目 YAML、PR 文案）见 [docs/STORE.md](docs/STORE.md)。
 
@@ -67,11 +67,11 @@ shareMATLABSession()   % 让 DSH 接管你正在用的 MATLAB 会话
 ## 安装
 
 商店里点“安装”即可。条目指向本仓库 Release 上的预构建包
-`https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz`，pnpm 只下载这一个约 100 KB 的 `.tgz`，不再克隆整个仓库、也不跑任何构建脚本。市场装好后会把 `matlab-agentic` 这一行挂进当前 composition，**通常不需要重启 DSH**：刷新页面就能在 **设置 → MATLAB** 看到这一页，`mcp__matlab__*` 工具与技能同时可用。
+`https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz`，pnpm 只下载这一个约 40 MB 的 `.tgz`，不再克隆整个仓库、也不跑任何构建脚本。Windows x64 与 Linux x64 的发布包已经内置三个依赖（见下），安装后首次激活即可使用；其他平台仍会在首次运行时下载。市场装好后会把 `matlab-agentic` 这一行挂进当前 composition，**通常不需要重启 DSH**：刷新页面就能在 **设置 → MATLAB** 看到这一页，`mcp__matlab__*` 工具与技能同时可用。
 
 > 每个 Release 同时发布同一份字节的两个资产名：仓库同名的 `dsh-matlab.tgz`（新的商店地址）与历史沿用名 `dsh-plugin-matlab.tgz`（已上架条目仍在用的地址）。两者可互换，内容完全相同；旧名会保留到切换结束。
 
-> 什么情况下才需要重启：市场提示“热挂载失败，重启后生效”（宿主没有可热挂载的 `include` 插件），或这一行已被 profile 自己的 `cordis.patch.yml` 接管。插件不要求在启动时准备任何东西——MATLAB MCP Server 二进制与工具包都在后台下载，不挡住激活，激活本身只做本地发现与挂载。
+> 什么情况下才需要重启：市场提示“热挂载失败，重启后生效”（宿主没有可热挂载的 `include` 插件），或这一行已被 profile 自己的 `cordis.patch.yml` 接管。Windows x64 / Linux x64 的发布包会在首次激活时把包内依赖复制到本地；未打包的平台仍在后台下载依赖，不挡住激活。激活本身只做本地发现与挂载。
 
 同一个版本也发布在 **npm** 上（包名与本仓库同名：`dsh-matlab`）：
 
@@ -88,7 +88,16 @@ cd <profile 目录>          # 例如 ~/.dsh/profiles/desktop
 pnpm add https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz
 ```
 
-包里的 `dsh.bundle` 与 `cordis.patch.yml` 会插入 `matlab-agentic` 这一行；包的 `files` 只含运行期文件（`lib`、`client`、`locale`、`icon.svg`、`cordis.patch.yml`），所以升级要替换的内容很少。
+包里的 `dsh.bundle` 与 `cordis.patch.yml` 会插入 `matlab-agentic` 这一行；包的 `files` 只含运行期文件（`lib`、`client`、`locale`、`icon.svg`、`cordis.patch.yml`）与预构建的 `bundle/`。
+
+**发布包内置依赖（Windows x64 / Linux x64）。** 每次 Release 在 `npm pack` 之前用 `node scripts/bundle-dependencies.mjs --out bundle --mode direct` 下载并校验三个 MathWorks 依赖，放进同一份 `dsh-matlab.tgz`：
+
+- `bundle/win32-x64/bin/matlab-mcp-server.exe`
+- `bundle/linux-x64/bin/matlab-mcp-server`
+- `bundle/shared/toolkits/{matlab-agentic-toolkit,simulink-agentic-toolkit}`（两个工具包是纯文本，跨这两个平台共用）
+- `bundle/manifest.json`（版本、平台清单、digest 与工具包 Tag）
+
+首次激活会在 `autoProvision: true`（默认）时把包内缺失的依赖复制到 `$DSH_HOME/matlab`，之后它们就是普通本地依赖，**可以正常清空、检查更新、下载最新依赖**；已有文件不会被包内副本覆盖。包内播种每个插件版本只做一次（记录在 `.matlab-bundle-seed.json`），所以清空后不会在下次启动被旧包副本悄悄恢复；升级到新版本后新包会补齐缺失文件。**只打包 `win32-x64` 与 `linux-x64`**；macOS、arm64 等未打包平台继续走原有的首次运行下载路径。
 
 ### 从本地 checkout 安装（开发用）
 
@@ -148,7 +157,7 @@ pnpm add file:/path/to/dsh-matlab
 | `mcpServerPath` | 自动 | 指定 `matlab-mcp-server` 可执行文件；留空则发现或下载 |
 | `toolLoading` | `eager` | MCP 工具如何进入工具表：`eager` 全部注册（默认）；`on-demand` 只在提示词里列出工具名，模型用 `mcp__matlab__load_tools` 按需加载 |
 | `startupTimeoutMs` | `0` | 一次连接尝试（含工具发现）的预算；`0` 表示不设整体超时——`initializeMatlabOnStartup` 打开时首次拉起 MATLAB 可能很久 |
-| `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
+| `autoProvision` | `true` | 缺失时自动补齐：Windows x64 / Linux x64 的发布包内已有依赖，首次激活直接从包内复制；其他平台下载二进制并安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
 | `downloadMode` | `direct` | 下载方式，只有三种：`direct` 直连、`prefix` 前缀加速、`proxy` 使用代理。每种方式只使用自己的那一条路线，失败直接报错，不会自动回退或换线 |
 | `githubProxy` | 空 | `prefix` 模式使用的一个 HTTPS 加速前缀，例如 `https://gh-proxy.com`；`prefix` 模式**必填**。旧版逗号分隔的多前缀只保留第一个可用项 |
 | `proxyUrl` | 空 | `proxy` 模式使用的代理地址：`http://主机:端口`、`https://主机:端口` 或 `socks5://主机:端口`，可带 `用户名:密码@`；`proxy` 模式**必填**，留空或格式不对会直接激活失败 |
@@ -181,7 +190,7 @@ pnpm add file:/path/to/dsh-matlab
 
 ### 为什么没有“安装完成时”就下载
 
-DSH 在插件第一次被加载之前不会运行它的任何代码，所以“安装完成钩子”在这个框架里不存在：`pnpm add` 只是把包装进 profile，进程里还没有这个插件可以监听事件。最早能检查依赖的时机是**首次激活**——安装后的第一次启动；那一刻插件已经在后台开始获取并弹出进度对话框，启动本身不被阻塞。
+DSH 在插件第一次被加载之前不会运行它的任何代码，所以“安装完成钩子”在这个框架里不存在：`pnpm add` 只是把包装进 profile，进程里还没有这个插件可以监听事件。最早能检查依赖的时机是**首次激活**——安装后的第一次启动；Windows x64 / Linux x64 的发布包在这一刻直接把包内依赖复制到本地，无需联网；未打包的平台或清空本地依赖后的重新获取才会在后台开始下载并弹出进度对话框，启动本身不被阻塞。
 
 ### 依赖：检查、下载（只换有更新的）、取消、清空
 
@@ -198,7 +207,7 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 
 ## 首次下载：三种下载方式
 
-首次启动（本机还没有二进制与工具包）时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（约 20 MB）与两个 Agentic Toolkit 的最新 Release 源码包（各几 MB，约 1400～1600 个文件）。这些在国内直连可能很慢，所以下载放在**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败，因此首次准备不占启动预算。想“启动即等到准备好”可调 `provisionWaitMs`，但请留在 60 秒以内。
+在**未内置依赖的平台**（不是 `win32-x64` / `linux-x64`），或用户清空本地依赖后再次获取时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（约 20 MB）与两个 Agentic Toolkit 的最新 Release 源码包（各几 MB，约 1400～1600 个文件）。这些在国内直连可能很慢，所以下载放在**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。Windows x64 / Linux x64 的发布包已经把这三个依赖放在 `bundle/`，首次激活只做本地复制。比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败，因此首次准备不占启动预算。想“启动即等到准备好”可调 `provisionWaitMs`，但请留在 60 秒以内。
 
 **设置 → MATLAB → 下载**的**最上方**是一个三段控，只有三种下载方式：
 
@@ -491,7 +500,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 日志 `matlabRoot does not exist` | `matlabRoot` 指向已卸载版本；清空该字段让其重新发现 |
 | 没有 `mcp__matlab__*` 工具 | profile 未组合 `dsh-mcp-client`，或 `serverName` 与他人冲突（同名实例互斥） |
 | 技能目录里没有 MATLAB / Simulink 技能 | 对应的工具包没找到；在 设置 → MATLAB 的“依赖”卡片点“下载最新依赖”，或设 `toolkitRoots` |
-| 首次启动没有 `mcp__matlab__*` 工具、`status.phase` 是 `provisioning` | 首次准备在后台进行中，约 1～2 分钟后自动挂载；看日志里 `downloading …` / `extracted …` 的进度。想启动即等到完成可设 `provisionWaitMs`（≤60 秒） |
+| 首次启动没有 `mcp__matlab__*` 工具、`status.phase` 是 `provisioning` | Windows x64 / Linux x64 首次激活应直接从包内复制依赖；若出现 `provisioning`，通常是未打包平台或本地依赖已被清空，准备在后台进行，约 1～2 分钟后自动挂载；看日志里 `downloading …` / `extracted …` 的进度。想启动即等到完成可设 `provisionWaitMs`（≤60 秒） |
 | 设置页“依赖”里本地 Tag 显示“未知” | 该工具包不是本插件装的（旧版本 `git clone` 的副本，或 `toolkitRoots` 指向的目录），没有记录 Release Tag；前者点一次“下载最新依赖”就会换成带 Tag 的官方发布包 |
 | 误点了“清空本地依赖” | 删除前必须再确认一次；确认后三个产物从 `$DSH_HOME/matlab` 移除，点“下载最新依赖”即可重新装回（`mcpServerPath` / `toolkitRoots` 指向的目录从未被删除） |
 | Windows 下 MATLAB 起不来且无日志 | MATLAB 需要 `WINDIR`；插件已显式透传，若仍失败请检查启动器环境 |
@@ -507,7 +516,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 设置页显示“没有 settings 服务” | 该 profile 未组合 DSH 的 settings（例如极简 CLI 组合）；改 `cordis.patch.yml` 或在插件页用自动生成的表单 |
 | 改了设置但技能没变 | 看日志有没有 `settings applied`；若仍在 `provisioning`，等后台准备完成后会自动重挂 |
 | 安装时 pnpm 提示缺少 peer `@deepseek-ai/*` | 预期行为：这些包由 DSH 运行时的安装范围提供，不需要装进 profile |
-| 商店安装报“Windows 不允许替换正在被打开的文件”（点名 `dsh-matlab`） | pnpm 想整目录替换旧版本，而 Windows 拒绝改名手里有句柄的目录。插件包内没有原生模块、没有安装期脚本，运行的二进制与工具包都在 `$DSH_HOME/matlab`，所以被占用的是**旧包的目录**而不是本插件正在用的数据：完全退出 DSH（不是刷新页面）后重装一次即可；市场已把 `package.json` / `pnpm-lock.yaml` 恢复成操作前状态，失败不会把旧版本弄坏。新版走 Release 包安装，要替换的内容只有约 100 KB、几十个文件，撞上查毒/索引扫描的窗口也随之变小 |
+| 商店安装报“Windows 不允许替换正在被打开的文件”（点名 `dsh-matlab`） | pnpm 想整目录替换旧版本，而 Windows 拒绝改名手里有句柄的目录。插件包内没有原生模块、没有安装期脚本，运行的二进制与工具包都在 `$DSH_HOME/matlab`，所以被占用的是**旧包的目录**而不是本插件正在用的数据：完全退出 DSH（不是刷新页面）后重装一次即可；市场已把 `package.json` / `pnpm-lock.yaml` 恢复成操作前状态，失败不会把旧版本弄坏。新版走预构建 Release 包安装；包内现在带有 Windows x64 / Linux x64 的预置依赖（约 40 MB），但仍是预构建文件、无安装期脚本，退出 DSH 后重装一次即可 |
 | 商店安装很慢或卡在下载 | 1.2.0 起商店装的是 Release 上的预构建 `.tgz`，不再克隆仓库；若下载依赖仍然慢，在 设置 → MATLAB → 下载 选择“前缀加速”并填写一个可用 HTTPS 前缀，或选择“使用代理”。插件不再测速排名，也不会把一个前缀写成多个候选 |
 | 安装/升级后要重启吗 | 不需要。市场会热挂载 `matlab-agentic` 这一行，刷新页面即可；只有市场提示“热挂载失败，重启后生效”时才重启一次 |
 
@@ -552,7 +561,7 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
   - `lib/args.js` — 把设置翻译成 MATLAB MCP Server 官方参数（含 `existing` 模式的互斥规则）
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）
-  - `.github/workflows/release.yml` — 唯一发布者：校验版本 → `npm test` → 写版本号并推 bump commit → 打标签 → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 经 OIDC 发 npm → 三处自检。包结构检查（必需文件、不夹带 `assets/`/`test/`/`scripts/`、512 KB 上限）也在这里。
+  - `.github/workflows/release.yml` — 唯一发布者：校验版本 → `npm test` → 写版本号并推 bump commit → 打标签 → `scripts/bundle-dependencies.mjs` 生成 Windows x64 / Linux x64 依赖并写入 `bundle/` → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 经 OIDC 发 npm → 三处自检。包结构检查（必需文件、`bundle/manifest.json` 与两个平台二进制、不夹带 `assets/`/`test/`/`scripts/`、200 MiB 上限）也在这里。
 
 ## 许可
 

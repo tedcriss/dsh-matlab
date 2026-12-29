@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { activate, configureSettingsPresentation, STATUS_PATH } from '../lib/activate.js'
 import { API_PATHS } from '../lib/api.js'
 import { resolveOptions } from '../lib/options.js'
+import { binaryFileName } from '../lib/release.js'
 import { VERSION } from '../lib/version.js'
 
 const MANIFEST = `display-name: "Example Agentic Toolkit"
@@ -1663,4 +1664,54 @@ test('a Cordis fiber task ties a background fetch to the plugin lifetime', async
   assert.equal(status.progress.active, false)
   assert.equal(status.phase, 'ready')
   assert.equal(mounts.length, 0, 'an unloading fiber must not mount a child')
+})
+
+test('activation seeds the package bundle for the current platform before discovery', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const { ctx, mounts } = fakeContext()
+  let seen
+  let ensured = 0
+
+  const status = await activate(ctx, baseConfig({ autoProvision: true, provisionWaitMs: 1_000 }), {
+    ...seams(binary),
+    ensureMcpServer: async () => {
+      ensured += 1
+      throw new Error('the seeded server must be discovered before ensureMcpServer')
+    },
+    installToolkit: async () => {
+      throw new Error('the seeded toolkits must be discovered before installToolkit')
+    },
+    stageBundledDependencies: async options => {
+      seen = options
+      await mkdir(join(options.dataRoot, 'bin'), { recursive: true })
+      await writeFile(join(options.dataRoot, 'bin', binaryFileName(process.platform)), 'stub')
+      await makeToolkit(join(options.dataRoot, 'toolkits'))
+      await makeSimulinkToolkit(join(options.dataRoot, 'toolkits'))
+      return {
+        available: true,
+        key: `${process.platform}-${process.arch}`,
+        reason: 'seeded',
+        seeded: true,
+        staged: ['server', 'matlab-toolkit', 'simulink-toolkit'],
+        skipped: [],
+      }
+    },
+  })
+
+  assert.deepEqual(seen, {
+    dataRoot: join(dir, 'dsh-home', 'matlab'),
+    platform: process.platform,
+    arch: process.arch,
+    version: VERSION,
+    includeServer: true,
+    includeToolkits: true,
+  })
+  assert.equal(status.phase, 'ready')
+  assert.equal(ensured, 0)
+  assert.equal(mounts.length, 2, 'the seeded binary and both catalogs are mounted')
 })

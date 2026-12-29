@@ -140,6 +140,19 @@ test('the package ships no screenshot and no test file', async () => {
   )
 })
 
+test('the prebuilt Windows x64 and Linux x64 dependency bundle is published', async () => {
+  const { files } = await manifest()
+  for (const path of [
+    'bundle/manifest.json',
+    'bundle/win32-x64/bin/matlab-mcp-server.exe',
+    'bundle/linux-x64/bin/matlab-mcp-server',
+    'bundle/shared/toolkits/matlab-agentic-toolkit/manifest.yaml',
+    'bundle/shared/toolkits/simulink-agentic-toolkit/manifest.yaml',
+  ]) {
+    assert.ok(included(path, files), `${path} must be in the published package`)
+  }
+})
+
 test('every locale detail document ships and exists', async () => {
   const { files } = await manifest()
   const locales = (await readdir(join(ROOT, 'locale'))).filter(name => name.endsWith('.json'))

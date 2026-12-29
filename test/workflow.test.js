@@ -56,5 +56,15 @@ test('one pack feeds both asset names, and the release checks its own shape', as
   // Without --clobber a concurrent run can never replace verified bytes.
   assert.equal(/--clobber/u.test(text), false)
   assert.match(text, /package\/cordis\.patch\.yml/u)
-  assert.match(text, /524288/u)
+  // The release build now downloads the three dependencies into the archive
+  // before packing it. Both asset names still come from the same `npm pack`.
+  assert.match(text, /scripts\/bundle-dependencies\.mjs --out bundle --mode direct/u)
+  assert.match(text, /package\/bundle\/manifest\.json/u)
+  assert.match(text, /package\/bundle\/win32-x64\/bin\/matlab-mcp-server\.exe/u)
+  assert.match(text, /package\/bundle\/linux-x64\/bin\/matlab-mcp-server/u)
+  assert.match(text, /package\/bundle\/shared\/toolkits\/matlab-agentic-toolkit\/\.dsh-matlab-release\.json/u)
+  assert.match(text, /package\/bundle\/shared\/toolkits\/simulink-agentic-toolkit\/\.dsh-matlab-release\.json/u)
+  assert.match(text, /const expected = \["linux-x64", "win32-x64"\]/u)
+  assert.match(text, /209715200/u)
+  assert.equal(/524288/u.test(text), false, 'the old dependency-free size ceiling must not return')
 })

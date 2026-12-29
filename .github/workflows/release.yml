@@ -141,6 +141,37 @@ jobs:
             git push origin "v$VERSION"
           fi
 
+      - name: Bundle MATLAB dependencies for Windows x64 and Linux x64
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The bundle is generated into the checkout before `npm pack`, so the
+          # same archive serves the GitHub Release and npm. Only the two supported
+          # platforms are included; other platforms keep the first-run download.
+          node scripts/bundle-dependencies.mjs --out bundle --mode direct
+          node -e '
+            const fs = require("node:fs")
+            const manifest = JSON.parse(fs.readFileSync("bundle/manifest.json", "utf8"))
+            const expected = ["linux-x64", "win32-x64"]
+            const actual = Object.keys(manifest.platforms ?? {}).sort()
+            if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+              console.error(`bundle platforms must be ${expected.join(", ")}; got ${actual.join(", ")}`)
+              process.exit(1)
+            }
+            if (manifest.packageVersion !== process.env.VERSION) {
+              console.error(`bundle was built for ${manifest.packageVersion}, not ${process.env.VERSION}`)
+              process.exit(1)
+            }
+            for (const kind of ["matlab", "simulink"]) {
+              if (manifest.toolkits?.[kind]?.tag === undefined) {
+                console.error(`bundle is missing the ${kind} toolkit`)
+                process.exit(1)
+              }
+            }
+            console.log(`bundled MathWorks dependencies for ${actual.join(", ")}`)
+          '
+
       - name: Pack and publish the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -154,7 +185,16 @@ jobs:
           # whichever name it points at, and the two channels have to agree.
           cp dist/dsh-plugin-matlab.tgz dist/dsh-matlab.tgz
           listing=$(tar -tzf dist/dsh-plugin-matlab.tgz)
-          for required in package/package.json package/lib/index.js package/client/client.js package/cordis.patch.yml; do
+          for required in \
+            package/package.json \
+            package/lib/index.js \
+            package/client/client.js \
+            package/cordis.patch.yml \
+            package/bundle/manifest.json \
+            package/bundle/win32-x64/bin/matlab-mcp-server.exe \
+            package/bundle/linux-x64/bin/matlab-mcp-server \
+            package/bundle/shared/toolkits/matlab-agentic-toolkit/.dsh-matlab-release.json \
+            package/bundle/shared/toolkits/simulink-agentic-toolkit/.dsh-matlab-release.json; do
             printf '%s\n' "$listing" | grep -qx "$required" || { echo "the archive is missing $required" >&2; exit 1; }
           done
           if printf '%s\n' "$listing" | grep -Eq '^package/(assets|test|scripts)/'; then
@@ -162,8 +202,11 @@ jobs:
             exit 1
           fi
           size=$(stat -c %s dist/dsh-plugin-matlab.tgz)
-          if [ "$size" -gt 524288 ]; then
-            echo "the archive is ${size} bytes, above the 512 KB ceiling" >&2
+          # The archive now carries two MCP Server binaries (~20 MB each) and
+          # both toolkit catalogs (~64 MB uncompressed). 200 MiB is headroom, not
+          # a target: the old 512 KB ceiling belonged to the dependency-free code.
+          if [ "$size" -gt 209715200 ]; then
+            echo "the archive is ${size} bytes, above the 200 MiB ceiling" >&2
             exit 1
           fi
           if ! gh release view "v$VERSION" >/dev/null 2>&1; then
