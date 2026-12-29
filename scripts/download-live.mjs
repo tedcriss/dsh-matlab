@@ -123,12 +123,16 @@ async function main() {
   const stamp = new Date().toISOString().replace(/[-:.TZ]/gu, '')
   const backup = `${dataRoot}.live-test-backup-${stamp}`
   const hadExisting = await exists(dataRoot)
+  let movedAside = false
   let installedServer
   let toolkits
   let version
 
   try {
-    if (hadExisting) await rename(dataRoot, backup)
+    if (hadExisting) {
+      await rename(dataRoot, backup)
+      movedAside = true
+    }
     await mkdir(dataRoot, { recursive: true })
     console.error(`download-test: ${hadExisting ? 'existing dependencies were moved aside and the folder is now empty' : 'no previous installation existed; starting from an empty folder'}`)
 
@@ -197,12 +201,19 @@ async function main() {
     console.log(JSON.stringify(summary, null, 2))
   } catch (cause) {
     console.error(`download-test: FAILED: ${cause instanceof Error ? cause.message : String(cause)}`)
-    try {
-      await restoreTree(dataRoot, backup, hadExisting)
-      console.error('download-test: removed the partial new tree and restored the previous installation')
-    } catch (restoreError) {
-      console.error(`download-test: could not restore the previous installation: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`)
-      console.error(`download-test: backup remains at ${backup}`)
+    if (movedAside) {
+      try {
+        await restoreTree(dataRoot, backup, hadExisting)
+        console.error('download-test: removed the partial new tree and restored the previous installation')
+      } catch (restoreError) {
+        console.error(`download-test: could not restore the previous installation: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`)
+        console.error(`download-test: backup remains at ${backup}`)
+      }
+    } else {
+      // The original tree was never moved (for example, Windows refused the
+      // rename because a process held a file). Do not delete anything: the
+      // existing installation is still the original one.
+      console.error('download-test: the existing installation was not moved; it is untouched')
     }
     process.exitCode = 1
   }
