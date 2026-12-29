@@ -184,7 +184,7 @@ test('refuses a body shorter than its declared content-length', async t => {
   )
 })
 
-test('falls back to a mirror-reported digest when the direct API is blocked', async t => {
+test('reads release metadata through the selected prefix, including its digest', async t => {
   const dir = await tempDirectory(t)
   const payload = executableBytes('win32')
   const logs = []
@@ -192,21 +192,21 @@ test('falls back to a mirror-reported digest when the direct API is blocked', as
     directory: dir,
     platform: 'win32',
     arch: 'x64',
-    routes: ['https://gh-proxy.com', 'https://ghfast.top', null],
+    routes: ['https://gh-proxy.com'],
     fetchImpl: async url => {
       const text = String(url)
       if (isReleaseApi(text)) {
-        // The direct API is unreachable, but the prefix can relay it.
+        // Prefix mode routes the API request through the prefix too.
         if (!text.startsWith('https://gh-proxy.com/')) throw new Error('connect ECONNREFUSED')
         return apiAnswer(releaseBody('win32', payload))
       }
-      if (text.startsWith('https://gh-proxy.com/')) return new Response('bad gateway', { status: 502 })
+      if (!text.startsWith('https://gh-proxy.com/')) throw new Error('direct request must not be tried')
       return new Response(payload, { status: 200 })
     },
     log: entry => logs.push(entry.message),
   })
   assert.equal(installed.verified, true)
-  assert.equal(installed.route, 'https://ghfast.top')
+  assert.equal(installed.route, 'https://gh-proxy.com')
   assert.ok(logs.some(message => /came through gh-proxy\.com, not api\.github\.com/u.test(message)))
 })
 
@@ -269,59 +269,51 @@ test('streams the body to disk byte for byte', async t => {
   assert.deepEqual(await readFile(installed.path), payload)
 })
 
-test('walks the acceleration routes in order and reports the one that served', async t => {
+test('uses only the configured prefix and has no direct route to fall back to', async t => {
   const dir = await tempDirectory(t)
   const hosts = []
-  const fetchImpl = async (url, init) => {
+  const fetchImpl = async url => {
     const text = String(url)
-    // Metadata cannot be read here, so the legacy latest/download walk runs.
+    // Metadata cannot be read here; the download itself still proves which host
+    // the one selected prefix asks.
     if (isReleaseApi(text)) throw new Error('no metadata')
-    // These mirrors refuse the speed probe; the chain then keeps the order the
-    // region resolved rather than inventing one from a failed measurement.
-    if (init?.headers?.range !== undefined) return new Response(null, { status: 405 })
     hosts.push(new URL(text).host)
-    if (text.startsWith('https://gh-proxy.com/')) return new Response('bad gateway', { status: 502 })
     return new Response(executableBytes('win32'), { status: 200 })
   }
   const installed = await downloadMcpServer({
     directory: dir,
     platform: 'win32',
     arch: 'x64',
-    routes: ['https://gh-proxy.com', 'https://ghfast.top', null],
+    routes: ['https://gh-proxy.com'],
     fetchImpl,
     log: () => {},
   })
   // The prefix receives the whole destination URL, which is what a GitHub
-  // prefix expects; only the mirror hosts are contacted, never the origin.
-  assert.deepEqual(hosts, ['gh-proxy.com', 'ghfast.top'])
-  assert.equal(installed.route, 'https://ghfast.top')
+  // prefix expects; only this one host is contacted, never a direct fallback.
+  assert.deepEqual([...new Set(hosts)], ['gh-proxy.com'])
+  assert.equal(installed.route, 'https://gh-proxy.com')
 })
 
-test('downloads through the mirror the speed probe found fastest', async t => {
+test('a failed prefix reports its error instead of measuring or trying another route', async t => {
   const dir = await tempDirectory(t)
-  const hosts = []
+  const requested = []
   const fetchImpl = async (url, init) => {
     const text = String(url)
     if (isReleaseApi(text)) throw new Error('no metadata')
-    if (init?.headers?.range !== undefined) {
-      // Only the faster route answers the probe; the other one is measured as
-      // absent and keeps its place after it.
-      if (text.startsWith('https://gh-proxy.com/')) throw new Error('no probe support')
-      return new Response('x', { status: 206 })
-    }
-    hosts.push(new URL(text).host)
+    requested.push(text)
+    if (text.startsWith('https://gh-proxy.com/')) return new Response('bad gateway', { status: 502 })
     return new Response(executableBytes('win32'), { status: 200 })
   }
-  const installed = await downloadMcpServer({
+  await assert.rejects(() => downloadMcpServer({
     directory: dir,
     platform: 'win32',
     arch: 'x64',
-    routes: ['https://gh-proxy.com', 'https://ghfast.top', null],
+    routes: ['https://gh-proxy.com'],
     fetchImpl,
     log: () => {},
-  })
-  assert.deepEqual(hosts, ['ghfast.top'])
-  assert.equal(installed.route, 'https://ghfast.top')
+  }), /HTTP 502/u)
+  assert.ok(requested.length > 0)
+  assert.ok(requested.every(url => url.startsWith('https://gh-proxy.com/')), 'no direct request may be made')
 })
 
 test('refuses a truncated body instead of installing it as the server', async t => {
@@ -378,7 +370,7 @@ test('gives up when the budget is spent instead of walking every route', async t
       directory: dir,
       platform: 'linux',
       arch: 'x64',
-      routes: ['https://gh-proxy.com', 'https://ghfast.top', null],
+      routes: ['https://gh-proxy.com'],
       timeoutMs: 0,
       fetchImpl: async () => {
         contacted += 1
@@ -386,7 +378,7 @@ test('gives up when the budget is spent instead of walking every route', async t
       },
       log: () => {},
     }),
-    /budget of 0 ms spent with 6 attempt\(s\) untried/u,
+    /budget of 0 ms spent with 2 attempt\(s\) untried/u,
   )
   assert.equal(contacted, 0)
 })

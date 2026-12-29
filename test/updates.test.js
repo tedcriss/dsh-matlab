@@ -54,7 +54,7 @@ test('reads a tag from a release page, a title, or a redirecting URL', () => {
 test('asks the GitHub API first and reports the route that answered', async () => {
   const requested = []
   const release = await latestServerRelease({
-    routes: ['https://gh-proxy.com', null],
+    routes: ['https://gh-proxy.com'],
     fetchImpl: async url => {
       requested.push(url)
       return new Response(JSON.stringify({ tag_name: 'v0.17.0' }), { status: 200 })
@@ -84,16 +84,16 @@ test('falls back to the release page when a route refuses the API host', async (
   assert.match(requested[1], /gh-proxy\.com\/https:\/\/github\.com\/matlab\/matlab-mcp-server\/releases\/latest/u)
 })
 
-test('reports every route when nothing answers', async () => {
+test('reports the one route when nothing answers, with no direct fallback', async () => {
   await assert.rejects(
     () => latestServerRelease({
-      routes: ['https://gh-proxy.com', null],
+      routes: ['https://gh-proxy.com'],
       fetchImpl: async () => {
         throw new Error('connect ECONNREFUSED')
       },
       log: () => {},
     }),
-    /could not read the newest MATLAB MCP Server release: api via gh-proxy\.com: connect ECONNREFUSED; page via gh-proxy\.com: connect ECONNREFUSED; api via direct: connect ECONNREFUSED; page via direct: connect ECONNREFUSED/u,
+    /could not read the newest MATLAB MCP Server release: api via gh-proxy\.com: connect ECONNREFUSED; page via gh-proxy\.com: connect ECONNREFUSED$/u,
   )
 })
 
@@ -161,8 +161,9 @@ test('fails a route that answers with a page naming no tag', async () => {
   )
 })
 
-test('reads an asset digest from the release API over the direct route first', async () => {
+test('reads an asset digest through the selected prefix route', async () => {
   const requested = []
+  const messages = []
   const release = await releaseAssets({
     slug: 'matlab/matlab-mcp-server',
     routes: ['https://gh-proxy.com'],
@@ -173,15 +174,17 @@ test('reads an asset digest from the release API over the direct route first', a
         assets: [{ name: 'matlab-mcp-server-windows-x64.exe', size: 19_905_376, digest: `sha256:${ABC}` }],
       }), { status: 200 })
     },
+    log: entry => messages.push(entry.message),
   })
   assert.equal(release.tag, 'v0.16.0')
-  assert.equal(release.route, null)
+  assert.equal(release.route, 'https://gh-proxy.com')
   assert.equal(release.assets.get('matlab-mcp-server-windows-x64.exe').digest, ABC)
   assert.equal(release.assets.get('matlab-mcp-server-windows-x64.exe').size, 19_905_376)
-  assert.match(requested[0], /^https:\/\/api\.github\.com\/repos\/matlab\/matlab-mcp-server\/releases\/latest$/u)
+  assert.match(requested[0], /^https:\/\/gh-proxy\.com\/https:\/\/api\.github\.com\/repos\/matlab\/matlab-mcp-server\/releases\/latest$/u)
+  assert.ok(messages.some(message => /came through gh-proxy\.com/u.test(message)))
 })
 
-test('falls back to an acceleration route when the direct API is blocked', async () => {
+test('uses the proxy/prefix route for metadata without prepending a direct request', async () => {
   const requested = []
   const messages = []
   const release = await releaseAssets({
@@ -197,6 +200,7 @@ test('falls back to an acceleration route when the direct API is blocked', async
   assert.equal(release.route, 'https://gh-proxy.com')
   assert.equal(release.assets.size, 0)
   assert.ok(messages.some(message => /came through gh-proxy\.com/u.test(message)))
+  assert.ok(requested.every(url => url.startsWith('https://gh-proxy.com/')), 'no direct API request may be made')
 })
 
 test('requests a pinned tag when one is supplied', async () => {
@@ -212,7 +216,7 @@ test('requests a pinned tag when one is supplied', async () => {
   assert.match(requested[0], /releases\/tags\/MATK-2026\.11\.a$/u)
 })
 
-test('reports every route when no release metadata can be read', async () => {
+test('reports the selected prefix when no release metadata can be read', async () => {
   await assert.rejects(
     () => releaseAssets({
       slug: 'matlab/matlab-mcp-server',
@@ -221,6 +225,6 @@ test('reports every route when no release metadata can be read', async () => {
         throw new Error('connect ECONNREFUSED')
       },
     }),
-    /could not read matlab\/matlab-mcp-server release metadata: direct: connect ECONNREFUSED; gh-proxy\.com: connect ECONNREFUSED/u,
+    /could not read matlab\/matlab-mcp-server release metadata: gh-proxy\.com: connect ECONNREFUSED/u,
   )
 })

@@ -94,6 +94,7 @@ test('declares the documented configuration fields', () => {
     'disableSimulinkSkills',
     'disableTelemetry',
     'displayMode',
+    'downloadMode',
     'downloadRegion',
     'extensionFiles',
     'failOnStartupError',
@@ -162,14 +163,16 @@ test('re-exports the seams documented for integrators', () => {
     'releaseTagFromText',
     'releaseRank',
     'resolveDshHome',
-    'resolveGithubAcceleration',
+    'resolveDownloadRoute',
     'resolveOptions',
-    'routesFor',
     'selectSkillGroups',
     'serverEnvironment',
     'throughProxy',
     'toolkitDirectory',
     'updateToolkit',
+    'firstGithubProxy',
+    'routeLabel',
+    'downloadHint',
   ]) {
     assert.equal(typeof plugin[name], 'function', `missing export ${name}`)
   }

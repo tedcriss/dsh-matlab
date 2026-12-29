@@ -243,7 +243,7 @@ function pagePayload({ legacy = false, previousRelease = false, platform = 'win3
       { kind: 'matlab', displayName: 'MATLAB Agentic Toolkit', root: 'C:\\matlab', tag: 'MATK-2026.11.a', managed: true },
       { kind: 'simulink', displayName: 'Simulink Agentic Toolkit', root: 'C:\\simulink', tag: 'SATK-2026.12.b', managed: true },
     ],
-    github: { region: 'global', regionSource: 'default', proxy: null, proxySource: 'none', routes: ['direct'] },
+    github: { mode: 'direct', routes: ['direct'], trafficProxy: null },
     progress: progress ?? { active: false, stage: 'idle' },
     skills: [],
     probe: { ok: true, tools: [], resources: [] },
@@ -269,7 +269,7 @@ function pagePayload({ legacy = false, previousRelease = false, platform = 'win3
       serverName: 'matlab', toolCallTimeoutMs: 600_000, failOnStartupError: false, matlabRoot: '',
       displayMode: 'desktop', sessionMode: 'auto', initialWorkingFolder: '', useWorkspaceFolder: false,
       initializeMatlabOnStartup: false, disableTelemetry: true, mcpServerPath: '', toolLoading: 'eager',
-      startupTimeoutMs: 0, autoProvision: true, githubProxy: '', downloadRegion: 'auto',
+      startupTimeoutMs: 0, autoProvision: true, githubProxy: '', downloadMode: 'direct',
       provisionTimeoutMs: 300_000, provisionWaitMs: 0, toolkitRoots: [], skillGroups: [],
       extensionFiles: [], watchSkills: true, probe: true, probeTimeoutMs: 20_000, statusRoute: true,
     }),
@@ -319,6 +319,8 @@ function pagePayload({ legacy = false, previousRelease = false, platform = 'win3
  */
 async function openPage(options = {}) {
   const { payload } = pagePayload(options)
+  if (options.statePatch !== undefined) Object.assign(payload, options.statePatch)
+  if (options.configPatch !== undefined) Object.assign(payload.config, options.configPatch)
   const { React, render, settle } = createRuntime()
   const posts = []
   let pagePayloadCurrent = payload
@@ -540,49 +542,83 @@ test('a Host without the master-switch fields locks them and says why', async ()
   assert.ok(masters.every(node => node.props.disabled === true))
 })
 
-test('the proxy switch hides the acceleration settings and demands an address', async () => {
+test('the download-mode choice shows only its own settings and demands its value', async () => {
   const page = await openPage()
-  const switchNamed = label => elements(page.rendered, 'button')
-    .filter(node => node.props.role === 'switch')
-    .find(node => node.props['aria-label'] === label)
+  const radio = label => buttons(page.rendered)
+    .find(entry => entry.node.props.role === 'radio' && entry.text === label)
   const inputById = id => elements(page.rendered, 'input').find(node => node.props.id === id)
+  const save = () => buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
 
-  // Off: the GitHub acceleration settings are the ones on offer.
-  assert.ok(inputById('mp-section-github-proxy'), 'the prefix field must be visible while the proxy is off')
-  assert.ok(switchNamed('使用代理'), 'the proxy switch belongs to the download section')
+  // Direct is the default: neither a prefix nor a proxy field is offered.
+  assert.ok(radio('直连'), 'the three-way choice belongs to the download section')
+  assert.ok(radio('前缀加速'))
+  assert.ok(radio('使用代理'))
+  assert.equal(inputById('mp-section-github-proxy'), undefined)
   assert.equal(inputById('mp-section-proxy-url'), undefined)
+  assert.ok(textOf(page.rendered[0]).includes('直接连接 github.com'))
 
-  switchNamed('使用代理').props.onClick()
+  radio('前缀加速').node.props.onClick()
   await page.settle()
+  assert.ok(inputById('mp-section-github-proxy'), 'prefix mode shows its prefix field')
+  assert.equal(inputById('mp-section-proxy-url'), undefined)
+  save()
+  await page.settle()
+  assert.equal(page.posts.filter(post => post.url.endsWith('/config')).length, 0)
+  assert.ok(textOf(page.rendered[0]).includes('选择“前缀加速”后必须填写一个 HTTPS 前缀'))
 
-  // On: one address replaces the prefix, the region and the route chain — the
-  // two answer the same question and cannot both be in force.
+  inputById('mp-section-github-proxy').props.onChange({ target: { value: 'https://gh-proxy.com' } })
+  await page.settle()
+  save()
+  await page.settle()
+  const prefixPost = page.posts.filter(post => post.url.endsWith('/config')).at(-1)
+  assert.equal(prefixPost.body.patch.downloadMode, 'prefix')
+  assert.equal(prefixPost.body.patch.githubProxy, 'https://gh-proxy.com')
+  assert.ok(!('proxyUrl' in prefixPost.body.patch), 'a hidden field must not travel as an edit')
+
+  // This test's fetch stub keeps the original payload, so the page returns to
+  // the default direct rendering after the save; choose proxy from there.
+  radio('使用代理').node.props.onClick()
+  await page.settle()
   assert.equal(inputById('mp-section-github-proxy'), undefined, 'the prefix field must be hidden')
-  assert.equal(
-    elements(page.rendered, 'div').some(node => node.props['aria-labelledby'] === 'mp-section-download-region'),
-    false,
-    'the download-region choice must be hidden',
-  )
   const address = inputById('mp-section-proxy-url')
   assert.ok(address, 'the proxy address field must appear')
   assert.equal(address.props.placeholder, 'http://127.0.0.1:8080')
-  assert.equal(address.props.value, '')
-
-  // Saving a switch without an address would store a setting that cannot work.
-  buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
+  save()
   await page.settle()
-  assert.equal(page.posts.filter(post => post.url.endsWith('/config')).length, 0)
-  assert.ok(textOf(page.rendered[0]).includes('打开代理后必须填写代理地址'))
+  assert.ok(textOf(page.rendered[0]).includes('选择“使用代理”后必须填写代理地址'))
 
-  address.props.onChange({ target: { value: 'socks5://127.0.0.1:1080' } })
+  inputById('mp-section-proxy-url').props.onChange({ target: { value: 'socks5://127.0.0.1:1080' } })
   await page.settle()
-  buttons(page.rendered).find(entry => entry.text === '保存').node.props.onClick()
+  save()
   await page.settle()
-
   const posted = page.posts.filter(post => post.url.endsWith('/config')).at(-1)
-  assert.equal(posted.body.patch.useProxy, true)
+  assert.equal(posted.body.patch.downloadMode, 'proxy')
   assert.equal(posted.body.patch.proxyUrl, 'socks5://127.0.0.1:1080')
   assert.ok(!('githubProxy' in posted.body.patch), 'a hidden field must not travel as an edit')
+})
+
+test('a download error shows the raw cause above a Chinese suggestion', async () => {
+  const raw = 'could not download: timed out after 30 s'
+  const hint = '建议：当前使用前缀加速，请检查前缀；可以在“下载”里适当调大“准备预算（ms）”后重试。'
+  const page = await openPage({ statePatch: { error: raw, errorHint: hint } })
+  const nodes = page.rendered[0]
+  const text = textOf(nodes)
+  assert.ok(text.indexOf(raw) >= 0, 'the raw error must stay visible')
+  assert.ok(text.indexOf(hint) > text.indexOf(raw), 'the remedy must come below the raw error')
+  assert.ok(elements(page.rendered, 'p').some(node => node.props.className === 'mp-error' && textOf(node).includes(raw)))
+  assert.ok(elements(page.rendered, 'p').some(node => node.props.className === 'mp-hint' && textOf(node).includes(hint)))
+
+  // A Host from before the hint field still gets a client-side remedy rather
+  // than a bare error: the page can derive the selected mode from state.config.
+  const fallback = await openPage({
+    statePatch: { error: 'checksum mismatch in the downloaded archive' },
+    configPatch: { downloadMode: 'prefix', githubProxy: 'https://gh-proxy.com' },
+  })
+  const fallbackText = textOf(fallback.rendered[0])
+  assert.ok(fallbackText.includes('checksum mismatch'))
+  assert.ok(fallbackText.includes('建议：'))
+  assert.ok(fallbackText.includes('校验失败'))
+  assert.ok(fallbackText.includes('前缀加速'))
 })
 
 test('the running download offers a cancel in the dependency section', async () => {

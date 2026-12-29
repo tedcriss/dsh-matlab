@@ -99,7 +99,13 @@ window.__ModuleLoader__.load({
         cancelling: '正在取消…',
         cancelled: '下载已取消，未完成的文件已删除',
         progressCancelled: '下载已取消',
-        proxyNote: '代理是传输方式：打开后通过代理直连 GitHub，下载区域与加速前缀不再生效。',
+        downloadMode: '下载方式',
+        modeDirect: '直连',
+        modePrefix: '前缀加速',
+        modeProxy: '使用代理',
+        modeDirectNote: '直接连接 github.com，不经过任何代理或加速前缀。',
+        modePrefixNote: '下载地址会拼成“前缀 + GitHub 地址”，然后直接连接该前缀；只使用这一条前缀，失败时直接报错。',
+        modeProxyNote: '不使用前缀，通过下面的代理连接 github.com。',
         removeLocal: '清空本地依赖',
         removing: '正在清空…',
         removed: '已清空本地依赖',
@@ -144,13 +150,9 @@ window.__ModuleLoader__.load({
         startupTimeout: '连接预算（ms）',
         downloadTitle: '下载',
         githubProxy: 'GitHub 加速前缀',
-        useProxy: '使用代理',
         proxyUrl: '代理地址',
-        proxyRequired: '打开代理后必须填写代理地址，例如 http://127.0.0.1:8080 或 socks5://127.0.0.1:1080',
-        region: '下载区域',
-        regionAuto: '跟随市场',
-        regionChina: '中国区',
-        regionGlobal: '直连',
+        prefixRequired: '选择“前缀加速”后必须填写一个 HTTPS 前缀，例如 https://gh-proxy.com',
+        proxyRequired: '选择“使用代理”后必须填写代理地址，例如 http://127.0.0.1:8080 或 socks5://127.0.0.1:1080',
         routes: '当前线路',
         timeout: '准备预算（ms）',
         wait: '启动等待（ms）',
@@ -229,7 +231,13 @@ window.__ModuleLoader__.load({
         cancelling: 'Cancelling…',
         cancelled: 'The download was cancelled and its unfinished file deleted',
         progressCancelled: 'Download cancelled',
-        proxyNote: 'A proxy is a transport: while it is on, GitHub is reached directly through it and the download region and acceleration prefixes are ignored.',
+        downloadMode: 'Download mode',
+        modeDirect: 'Direct',
+        modePrefix: 'Prefix acceleration',
+        modeProxy: 'Use proxy',
+        modeDirectNote: 'Connect to github.com directly, with no proxy or acceleration prefix.',
+        modePrefixNote: 'Prepend the GitHub URL to your single HTTPS prefix and connect to that prefix directly. Only this prefix is used; a failure is reported as an error.',
+        modeProxyNote: 'Ignore prefixes and reach github.com through the proxy below.',
         removeLocal: 'Delete local dependencies',
         removing: 'Deleting…',
         removed: 'The local dependencies were deleted',
@@ -274,13 +282,9 @@ window.__ModuleLoader__.load({
         startupTimeout: 'Connect budget (ms)',
         downloadTitle: 'Downloads',
         githubProxy: 'GitHub acceleration prefix',
-        useProxy: 'Use a proxy',
         proxyUrl: 'Proxy address',
-        proxyRequired: 'A proxy address is required while the proxy is on, for example http://127.0.0.1:8080 or socks5://127.0.0.1:1080',
-        region: 'Download region',
-        regionAuto: 'Follow market',
-        regionChina: 'China',
-        regionGlobal: 'Direct',
+        prefixRequired: 'Prefix acceleration needs an HTTPS prefix, for example https://gh-proxy.com',
+        proxyRequired: 'Use proxy needs a proxy address, for example http://127.0.0.1:8080 or socks5://127.0.0.1:1080',
         routes: 'Active routes',
         timeout: 'Download budget (ms)',
         wait: 'Startup wait (ms)',
@@ -428,7 +432,11 @@ window.__ModuleLoader__.load({
       const payload = await response.json().catch(() => ({}))
       // A refusal names its cause either as `error` or as `reason`; neither
       // should reach the page as a bare status code.
-      if (!response.ok) throw new Error(payload.error ?? payload.reason ?? `HTTP ${response.status}`)
+      if (!response.ok) {
+        const error = new Error(payload.error ?? payload.reason ?? `HTTP ${response.status}`)
+        if (typeof payload.hint === 'string' && payload.hint !== '') error.hint = payload.hint
+        throw error
+      }
       return payload
     }
 
@@ -475,6 +483,7 @@ window.__ModuleLoader__.load({
 .mp-dot[data-tone='busy']{background:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));animation:mp-pulse 1.2s ease-in-out infinite}
 @keyframes mp-pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .mp-error{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
+.mp-hint{margin:2px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;white-space:pre-wrap}
 .mp-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 
 /* One group of settings: a heading row, then fields separated by hairlines. */
@@ -786,8 +795,8 @@ window.__ModuleLoader__.load({
         agentName: config.agentName ?? 'DeepSeek',
         toolLoading: config.toolLoading === 'on-demand' ? 'on-demand' : 'eager',
         startupTimeoutMs: config.startupTimeoutMs ?? 0,
+        downloadMode: config.downloadMode === 'prefix' || config.downloadMode === 'proxy' ? config.downloadMode : 'direct',
         githubProxy: config.githubProxy ?? '',
-        useProxy: config.useProxy === true,
         proxyUrl: config.proxyUrl ?? '',
         displayMode: config.displayMode,
         sessionMode: config.sessionMode,
@@ -800,7 +809,6 @@ window.__ModuleLoader__.load({
         toolCallTimeoutMs: config.toolCallTimeoutMs,
         provisionTimeoutMs: config.provisionTimeoutMs,
         provisionWaitMs: config.provisionWaitMs,
-        downloadRegion: config.downloadRegion,
       }
     }
 
@@ -947,7 +955,7 @@ window.__ModuleLoader__.load({
     }
 
     /** One artifact's row: its name, the installed tag, and the published one. */
-    function ArtifactRow({ t, label, status, checked }) {
+    function ArtifactRow({ t, label, status, checked, hint }) {
       const installed = status?.installed === true
       const current = status?.current
       const latest = status?.latest
@@ -970,7 +978,7 @@ window.__ModuleLoader__.load({
             h('span', { className: hasLatest ? 'mp-mono' : 'mp-idle' }, hasLatest ? latest : t('notChecked')),
             status?.outdated === true ? h(Tag, { tone: 'warn' }, t('updateAvailable')) : null)),
         failed
-          ? h('tr', null, h('td', { colSpan: 3 }, h('p', { className: 'mp-error' }, status.error)))
+          ? h('tr', null, h('td', { colSpan: 3 }, h(ErrorWithHint, { text: status.error, hint })))
           : null)
     }
 
@@ -1066,13 +1074,20 @@ window.__ModuleLoader__.load({
             h('th', { scope: 'col' }, t('localTagColumn')),
             h('th', { scope: 'col' }, t('latestTagColumn')))),
         h('tbody', null,
-          h(ArtifactRow, { t, label: t('serverTitle'), status: server, checked: updates !== null }),
+          h(ArtifactRow, {
+            t,
+            label: t('serverTitle'),
+            status: server,
+            checked: updates !== null,
+            hint: server.errorHint ?? downloadHintFor(server.error, state),
+          }),
           toolkits.map(entry => h(ArtifactRow, {
             key: entry.key,
             t,
             label: entry.label,
             status: entry.status,
             checked: updates !== null,
+            hint: entry.status.errorHint ?? downloadHintFor(entry.status.error, state),
           })))),
       // A first-time fetch reports here as well as in the toast: the toast sits
       // above the plugin page but the settings panel can cover it, and the page
@@ -1108,7 +1123,9 @@ window.__ModuleLoader__.load({
         : h('span', { id: reasonId, className: 'mp-sr' }, t('downloadBlocked')),
       note === null || note === undefined
         ? null
-        : h('p', { className: note.tone === 'error' ? 'mp-error' : 'mp-note', role: 'status' }, note.text))
+        : note.hint === undefined || note.hint === null || note.hint === ''
+          ? h('p', { className: note.tone === 'error' ? 'mp-error' : 'mp-note', role: 'status' }, note.text)
+          : h(ErrorWithHint, { text: note.text, hint: note.hint, role: 'status' }))
     }
 
     /**
@@ -1369,61 +1386,107 @@ window.__ModuleLoader__.load({
           })))
     }
 
+    /**
+     * The Chinese remedy shown below a raw download error the Host sent
+     * without its own hint (for example an error thrown by an API call).
+     * @param text - raw error text.
+     * @param state - the page's current Host state.
+     * @returns the remedy paragraph, or null when there is nothing to explain.
+     */
+    function downloadHintFor(text, state) {
+      const message = typeof text === 'string' ? text : ''
+      if (message.trim() === '') return null
+      const config = state?.config ?? {}
+      const mode = config.downloadMode
+      const advice = []
+      const configError = /githubProxy|proxyUrl/u.test(message)
+      if (/githubProxy/u.test(message)) {
+        advice.push('请检查“加速前缀”：只填一个以 https:// 开头、不带用户名密码或查询参数的前缀（例如 https://gh-proxy.com），保存后重试。')
+      }
+      if (/proxyUrl/u.test(message)) {
+        advice.push('请检查“代理地址”：填写运行中的 HTTP(S) 或 SOCKS5 代理，例如 http://127.0.0.1:8080 或 socks5://127.0.0.1:1080，保存后重试。')
+      }
+      if (!configError) {
+        if (mode === 'proxy') {
+          advice.push('当前使用代理下载：请确认代理服务正在运行、地址正确并能访问 github.com；代理失效时请更换代理，或改用“前缀加速 / 直连”。')
+        } else if (mode === 'prefix') {
+          advice.push('当前使用前缀加速：请确认前缀地址有效并能访问 GitHub；前缀失效时请更换前缀，或改用“使用代理 / 直连”。')
+        } else {
+          advice.push('当前是直连：请确认这台机器可以直接访问 github.com；网络受限时请改用“前缀加速”或“使用代理”。')
+        }
+      }
+      if (/budget of|timed out|timeout|no response headers|stopped sending data/iu.test(message)) {
+        advice.push('连接超时或预算不足：可以在“下载”里适当调大“准备预算（ms）”后重试。')
+      }
+      if (/checksum mismatch|incomplete download|HTML page|answered with an HTML|not a gzip|not a runnable|archive carried no files/iu.test(message)) {
+        advice.push('下载内容校验失败：可能是传输被截断或前缀返回了错误页，请重试；仍失败时请更换下载方式。')
+      }
+      if (advice.length === 0) {
+        advice.push('请按上方原始错误检查网络、下载方式和相关设置；仍失败时可更换下载方式，或适当调大“准备预算（ms）”后重试。')
+      }
+      return `建议：${advice.join(' ')}`
+    }
+
+    /** The raw error first, then its actionable Chinese remedy below it. */
+    function ErrorWithHint({ text, hint, ...props }) {
+      return h(React.Fragment, null,
+        h('p', { className: 'mp-error', ...props }, text),
+        hint === null || hint === undefined || hint === '' ? null : h('p', { className: 'mp-hint' }, hint))
+    }
+
     function DownloadSection({ t, view, state, draft, onDraft }) {
       const editable = state.editable
       const routeList = state.github?.routes ?? []
-      // A proxy and the GitHub acceleration settings answer the same question —
-      // how the bytes reach github.com — and they cannot both be in force, so
-      // the switch decides which half of this section is shown.
-      const proxyOn = draft.useProxy === true
+      const mode = draft.downloadMode
       const id = name => `mp-${view}-${name}`
+      const modeNote = mode === 'prefix'
+        ? t('modePrefixNote')
+        : mode === 'proxy'
+          ? t('modeProxyNote')
+          : t('modeDirectNote')
       return h(Section, { title: t('downloadTitle'), view },
-        h(SwitchField, {
-          id: id('use-proxy'),
-          label: t('useProxy'),
-          checked: proxyOn,
-          disabled: !editable,
-          onChange: value => onDraft({ ...draft, useProxy: value }),
-        }),
-        proxyOn
-          ? h(Field, { id: id('proxy-url'), label: t('proxyUrl') },
+        // The choice comes first; everything below it is the settings that
+        // matter for that choice only. The three routes are exclusive, so a
+        // hidden field is never sent as an edit and never silently intersects
+        // with the selected mode.
+        h(GroupField, { id: id('download-mode'), label: t('downloadMode') },
+          h(Segmented, {
+            id: id('download-mode'),
+            label: t('downloadMode'),
+            value: mode,
+            disabled: !editable,
+            onChange: value => onDraft({ ...draft, downloadMode: value }),
+            options: [
+              { value: 'direct', label: t('modeDirect') },
+              { value: 'prefix', label: t('modePrefix') },
+              { value: 'proxy', label: t('modeProxy') },
+            ],
+          })),
+        h('p', { className: 'mp-note' }, modeNote),
+        mode === 'prefix'
+          ? h(Field, { id: id('github-proxy'), label: t('githubProxy') },
             h(TextInput, {
-              id: id('proxy-url'),
-              value: draft.proxyUrl,
+              id: id('github-proxy'),
+              value: draft.githubProxy,
               disabled: !editable,
-              placeholder: PLACEHOLDERS.proxyUrl,
-              invalid: draft.proxyUrl.trim() === '',
-              onChange: value => onDraft({ ...draft, proxyUrl: value }),
+              placeholder: PLACEHOLDERS.githubProxy,
+              invalid: draft.githubProxy.trim() === '',
+              onChange: value => onDraft({ ...draft, githubProxy: value }),
             }))
-          : h(React.Fragment, null,
-            h(Field, { id: id('github-proxy'), label: t('githubProxy') },
+          : mode === 'proxy'
+            ? h(Field, { id: id('proxy-url'), label: t('proxyUrl') },
               h(TextInput, {
-                id: id('github-proxy'),
-                value: draft.githubProxy,
+                id: id('proxy-url'),
+                value: draft.proxyUrl,
                 disabled: !editable,
-                placeholder: PLACEHOLDERS.githubProxy,
-                onChange: value => onDraft({ ...draft, githubProxy: value }),
-              })),
-            h(GroupField, { id: id('download-region'), label: t('region') },
-              h(Segmented, {
-                id: id('download-region'),
-                label: t('region'),
-                value: draft.downloadRegion,
-                disabled: !editable,
-                onChange: value => onDraft({ ...draft, downloadRegion: value }),
-                options: [
-                  { value: 'auto', label: t('regionAuto') },
-                  { value: 'china', label: t('regionChina') },
-                  { value: 'global', label: t('regionGlobal') },
-                ],
-              }))),
-        // What the Host is actually using right now: the resolved proxy when the
-        // switch is on, the measured route chain otherwise.
-        proxyOn
-          ? h(ValueField, { label: t('routes') }, state.github?.trafficProxy ?? t('none'))
-          : h(ValueField, { label: t('routes') },
-            routeList.length === 0 ? t('none') : routeList.join(' → ')),
-        proxyOn ? h('p', { className: 'mp-note' }, t('proxyNote')) : null,
+                placeholder: PLACEHOLDERS.proxyUrl,
+                invalid: draft.proxyUrl.trim() === '',
+                onChange: value => onDraft({ ...draft, proxyUrl: value }),
+              }))
+            : null,
+        // What the Host is actually using right now: always one entry.
+        h(ValueField, { label: t('routes') },
+          routeList.length === 0 ? t('none') : routeList.join(' → ')),
         h(Field, { id: id('provision-timeout'), label: t('timeout') },
           h(TextInput, {
             id: id('provision-timeout'),
@@ -1508,8 +1571,11 @@ window.__ModuleLoader__.load({
       }, [])
 
       return h('div', { className: 'mp-footer', ref: row },
-        h('p', { className: 'mp-footer-message', 'data-tone': message?.tone === 'error' ? 'error' : undefined, role: 'status' },
-          message === null || message === undefined ? '' : message.text),
+        h('div', { className: 'mp-footer-message', 'data-tone': message?.tone === 'error' ? 'error' : undefined, role: 'status' },
+          message === null || message === undefined ? '' : message.text,
+          message?.hint === undefined || message?.hint === null || message?.hint === ''
+            ? null
+            : h('p', { className: 'mp-hint' }, message.hint)),
         h('div', { className: 'mp-footer-actions' },
           h(Button, {
             variant: 'ghost',
@@ -1533,7 +1599,7 @@ window.__ModuleLoader__.load({
      * destructive confirmation must never be one stray Enter press away from
      * deleting, and a keyboard user must never be left behind the mask.
      */
-    function ConfirmRemove({ t, view, busy, error, onCancel, onConfirm }) {
+    function ConfirmRemove({ t, view, busy, error, hint, onCancel, onConfirm }) {
       const card = useRef(null)
       const cancel = useRef(null)
       // The parent re-renders on its own polls; a mount-only listener reading the
@@ -1586,7 +1652,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'mp-dialog-body' }, t('confirmRemoveBody')),
           error === null || error === undefined
             ? null
-            : h('p', { className: 'mp-error', role: 'alert' }, error)),
+            : h(ErrorWithHint, { text: error, hint, role: 'alert' })),
         h('div', { className: 'mp-dialog-actions' },
           h('button', {
             type: 'button',
@@ -1686,10 +1752,15 @@ window.__ModuleLoader__.load({
 
       const save = useCallback(async () => {
         if (draft === null || state === null) return
-        // The switch promises a proxy, so saving it without an address would
-        // store a setting that cannot work. The Host refuses the same case; this
-        // is the version of that refusal the user sees at the click.
-        if (draft.useProxy === true && draft.proxyUrl.trim() === '') {
+        // Each mode promises something specific, so saving it without that
+        // value would store a setting that cannot work. The Host refuses the
+        // same cases; this is the version of that refusal the user sees at the
+        // click.
+        if (draft.downloadMode === 'prefix' && draft.githubProxy.trim() === '') {
+          setMessage({ tone: 'error', text: t('prefixRequired') })
+          return
+        }
+        if (draft.downloadMode === 'proxy' && draft.proxyUrl.trim() === '') {
           setMessage({ tone: 'error', text: t('proxyRequired') })
           return
         }
@@ -1728,7 +1799,11 @@ window.__ModuleLoader__.load({
           // Host rejected and a revision conflict, and both are fixed here. The
           // live state is refreshed so a retry carries the current revision.
           await load(false)
-          setMessage({ tone: 'error', text })
+          setMessage({
+            tone: 'error',
+            text,
+            hint: cause instanceof Error && typeof cause.hint === 'string' ? cause.hint : downloadHintFor(text, state),
+          })
         } finally {
           setBusy(false)
         }
@@ -1747,11 +1822,12 @@ window.__ModuleLoader__.load({
           // A probe that answered but found a problem reports it per artifact in
           // the table; only a request that never got an answer needs a line here.
         } catch (cause) {
-          setDependencyNote({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) })
+          const text = cause instanceof Error ? cause.message : String(cause)
+          setDependencyNote({ tone: 'error', text, hint: downloadHintFor(text, state) })
         } finally {
           setChecking(false)
         }
-      }, [load])
+      }, [load, state])
 
       const download = useCallback(async () => {
         setWorking('download')
@@ -1768,11 +1844,12 @@ window.__ModuleLoader__.load({
               : { tone: 'warn', text: t('downloadBusy') })
           }
         } catch (cause) {
-          setDependencyNote({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) })
+          const text = cause instanceof Error ? cause.message : String(cause)
+          setDependencyNote({ tone: 'error', text, hint: downloadHintFor(text, state) })
         } finally {
           setWorking(null)
         }
-      }, [load, t])
+      }, [load, t, state])
 
       const cancelDownload = useCallback(async () => {
         setCancelling(true)
@@ -1836,7 +1913,11 @@ window.__ModuleLoader__.load({
         h(StatusLine, { t, state, onRefresh: () => { void load(false) } })),
       state.error === null
         ? null
-        : h('p', { className: 'mp-error', role: 'alert' }, `${t('error')}: ${state.error}`),
+        : h(ErrorWithHint, {
+          text: `${t('error')}: ${state.error}`,
+          hint: state.errorHint ?? downloadHintFor(state.error, state),
+          role: 'alert',
+        }),
       state.warnings.length === 0
         ? null
         : h('p', { className: 'mp-note' }, state.warnings.join(' · ')),
@@ -1943,6 +2024,7 @@ window.__ModuleLoader__.load({
           view,
           busy: working === 'remove',
           error: confirmError,
+          hint: confirmError ? downloadHintFor(confirmError, state) : null,
           onCancel: () => setConfirmRemove(false),
           onConfirm: () => { void remove() },
         })
@@ -2067,7 +2149,12 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mp-toast-meta', 'aria-hidden': 'true' },
           h('span', null, meta),
           progress.route === null ? null : h('span', null, `${t('progressRoute')} ${progress.route}`)),
-        failed ? h('p', { className: 'mp-error' }, progress.error ?? t('none')) : null,
+        failed
+          ? h(ErrorWithHint, {
+            text: progress.error ?? t('none'),
+            hint: progress.errorHint ?? null,
+          })
+          : null,
         active || failed || finished || cancelled
           ? h('div', { className: 'mp-toast-actions' },
             active

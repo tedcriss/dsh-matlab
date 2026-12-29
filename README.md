@@ -149,10 +149,10 @@ pnpm add file:/path/to/dsh-matlab
 | `toolLoading` | `eager` | MCP 工具如何进入工具表：`eager` 全部注册（默认）；`on-demand` 只在提示词里列出工具名，模型用 `mcp__matlab__load_tools` 按需加载 |
 | `startupTimeoutMs` | `0` | 一次连接尝试（含工具发现）的预算；`0` 表示不设整体超时——`initializeMatlabOnStartup` 打开时首次拉起 MATLAB 可能很久 |
 | `autoProvision` | `true` | 缺失时下载二进制、安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
-| `githubProxy` | 空（沿用 DSH） | GitHub 加速前缀，例如 `https://gh-proxy.com`；留空则沿用 DSH 已配置的加速（`DSHM_GITHUB_PROXY`，或 DSH 市场“GitHub 加速”里的自定义前缀）。`useProxy` 打开时不生效（加速前缀与代理是两种传输，不能叠加） |
-| `useProxy` | `false` | 打开后改用代理检查更新与下载依赖：GitHub 直连（由代理转发），下载区域与加速前缀不再生效；设置页会隐藏加速配置 |
-| `proxyUrl` | 空 | 代理地址，`http://主机:端口`、`https://主机:端口` 或 `socks5://主机:端口`，可带 `用户名:密码@`。`useProxy` 打开时**必填**，留空或格式不对会直接激活失败 |
-| `downloadRegion` | `auto` | `auto` 跟随 DSH 市场选定的区域；`china` 强制中国区线路；`global` 直连。见下文“首次下载”。`useProxy` 打开时不生效 |
+| `downloadMode` | `direct` | 下载方式，只有三种：`direct` 直连、`prefix` 前缀加速、`proxy` 使用代理。每种方式只使用自己的那一条路线，失败直接报错，不会自动回退或换线 |
+| `githubProxy` | 空 | `prefix` 模式使用的一个 HTTPS 加速前缀，例如 `https://gh-proxy.com`；`prefix` 模式**必填**。旧版逗号分隔的多前缀只保留第一个可用项 |
+| `proxyUrl` | 空 | `proxy` 模式使用的代理地址：`http://主机:端口`、`https://主机:端口` 或 `socks5://主机:端口`，可带 `用户名:密码@`；`proxy` 模式**必填**，留空或格式不对会直接激活失败 |
+| `useProxy` / `downloadRegion` | — | 旧版字段，仅为已有配置迁移保留。没有 `downloadMode` 时，`useProxy: true` 迁移为 `proxy`，有 `githubProxy` 迁移为 `prefix`，否则 `direct`；`downloadRegion` 不再参与选路 |
 | `provisionTimeoutMs` | `600000` | 单次首次准备（下载二进制或安装工具包）的总预算；它只约束后台任务，不占用启动。Simulink 工具包源码包约 21 MB，慢线路需要这个余量 |
 | `provisionWaitMs` | `0` | 激活最多等首次准备多久（毫秒）。`0` 表示完全不阻塞启动，准备完成后自动挂载 |
 | `agentName` | `DeepSeek` | MATLAB 命令窗口里显示的 Agent 名（单行、≤ 80 字符） |
@@ -169,7 +169,7 @@ pnpm add file:/path/to/dsh-matlab
 
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
-- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖，下载进行中还会出现“取消下载”）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（“使用代理”开关与代理地址（打开时显示，加速前缀与下载区域随之隐藏）、预算、启动等待）。空输入框里的路径示例按 **Host 平台**（Windows / macOS / Linux）显示，不按浏览器的平台。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
+- **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖，下载进行中还会出现“取消下载”）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（**下载方式**在最上方，单行三段控：直连 / 前缀加速 / 使用代理；下方只显示所选方式需要的字段：直连没有额外字段，前缀加速只显示“GitHub 加速前缀”，使用代理只显示“代理地址”，再加当前线路、准备预算、启动等待）。下载错误先显示原始错误，再在下方用中文给出解决方案（检查当前下载方式、更换前缀或代理、调大“准备预算（ms）”、校验失败时重试）。空输入框里的路径示例按 **Host 平台**（Windows / macOS / Linux）显示，不按浏览器的平台。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
 - **发送框左下角的 MATLAB 菜单**：在“完全权限”右侧，两项分别是“重置 MCP 连接”和“插件详情”。重置会关闭当前 MCP 连接（`new` 模式下由 server 的 watchdog 停掉它启动的 MATLAB），并重新挂载一个新的连接；`auto`/`existing` 模式下连到的是你自己的共享 MATLAB，插件不会、也不应该把它杀掉。下一次 MATLAB 工具调用会按现有设置重新连接/启动 MATLAB。菜单里的“插件详情”直接打开本插件的详情页。
 - **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；**下载进行中可以取消**（见下节），也可以关掉对话框（后台继续），失败可重试。它只是提示，不挡住应用。
 
@@ -189,94 +189,89 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 
 三个按钮，外加下载过程中出现的一个：
 
-1. **检查更新**（只读几次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。MATLAB MCP Server 的版本还可以由 jsDelivr 的包索引回答——它不依赖 GitHub API，是 `api.github.com` 与发布页都不可达时的最后一条元数据退路。每次探测都走最先可用的加速线路；打开代理时，探测与下载走同一条代理。
+1. **检查更新**（只读几次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。MATLAB MCP Server 的版本还可以由 jsDelivr 的包索引回答——它不依赖 GitHub API，是 `api.github.com` 与发布页都不可达时的最后一条元数据退路。每次探测都走当前下载方式的那一条路线（直连、唯一前缀或代理）；没有跨线路回退，jsDelivr 只作为元数据的最后退路。
 2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后它**先做一次检查，再只动真正需要动的产物**：缺失的安装，Tag 不同的替换，**已经是最新的既不下也不再重写**（不重启那一半连接）。全程“**先下载，后替换**”：工具包先解压到 `*.incoming`、二进制先写成 `*.download` 并边写边算 SHA-256 与 GitHub 公布的 Release 资产摘要核对，**只有完整且校验通过之后**才停掉正在运行的 MCP 桥 / 技能目录，然后删旧、就位。所以下载失败或取消时，磁盘上的旧版本原封不动，连接也还在。全部都已是最新时按钮不会发请求，页面直接提示“已是最新”。
 3. **取消下载**（只在下载进行中出现，依赖节与右下角进度对话框各有一个）：中止当前这次传输，**删除未下载完成的临时文件**（`*.incoming` 与 `*.download`），不替换、不删除任何已安装的版本；状态回到 `ready`，已挂载的 MATLAB 工具与技能不受影响。取消是“这次不装了”，不是失败：下次点下载仍然从检查开始。
 4. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后 MATLAB 工具与技能不可用，需要重新下载。
 
 工具包的版本就是它自己的 Release Tag（MATLAB 是 `MATK-…`，Simulink 是 `SATK-…`），记录在各自安装目录里的 `.dsh-matlab-release.json`，所以“有更新”是 Tag 不相等，而不是“远端 HEAD 变了”。用 `toolkitRoots` 指向的工具包不会被比较、也不会被替换或删除：那是用户的目录，不是插件的安装。MCP Server 是 semver 比较（`v0.16.0 < v0.17.0`），不会因为镜像晚同步而“降级”。
 
-## 首次下载：沿用 DSH 的 GitHub 加速
+## 首次下载：三种下载方式
 
-首次启动（本机还没有二进制与工具包）时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（v0.16.0 为 19.9 MB）与两个 Agentic Toolkit 的最新 Release 源码包（MATLAB 的 MATK-2026.11.a 为 3.4 MB、1433 个文件，Simulink 的发布包大小相当）。这些在中国大陆直连都很慢——2026-11-10 本机实测 **7 KB/s**，同一时刻经公共前缀是 **250 KB/s**（约 36 倍），直连下载会让 DSH 启动阶段停留几十分钟，表现为“启动保护/恢复助手”而不是可用界面。
+首次启动（本机还没有二进制与工具包）时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（约 20 MB）与两个 Agentic Toolkit 的最新 Release 源码包（各几 MB，约 1400～1600 个文件）。这些在国内直连可能很慢，所以下载放在**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败，因此首次准备不占启动预算。想“启动即等到准备好”可调 `provisionWaitMs`，但请留在 60 秒以内。
 
-插件因此不自带代理，也不钉死某个镜像，而是**沿用 DSH 已经选好的线路**：
+**设置 → MATLAB → 下载**的**最上方**是一个三段控，只有三种下载方式：
 
-1. `githubProxy`（本插件的配置，最具体）；
-2. `DSHM_GITHUB_PROXY`（运维在环境里设置的覆盖值）；
-3. 当前 profile 的 `.dsh-market/state.json`——DSH 市场“GitHub 加速”保存的自定义前缀与下载区域；
-4. 区域：`downloadRegion` → 市场记录的 `region` → `global`。中国区线路表是 `gh-proxy.com` → `ghproxy.imciel.com` → `fastgit.cc` → 直连。`gh-proxy.com` 负责 GitHub API（版本与摘要）；另外两条负责包体。`ghproxy.imciel.com` 在没有 `User-Agent` 时会返回 403，插件会为加速请求补一个 `dsh-matlab` 身份。加速请求由插件自己的 `node:https` 传输发送，而不是全局 `fetch`：部分公共前缀会让 `fetch` 停在响应头之前，`https` 不会。
+| `downloadMode` | 页面上的名称 | 怎么走 | 需要的字段 |
+| --- | --- | --- | --- |
+| `direct` | 直连 | 直接连接 `github.com`，不经过任何前缀或代理 | 无 |
+| `prefix` | 前缀加速 | 把完整 GitHub URL 拼到你填写的**一个** HTTPS 前缀后面，再直接连接该前缀 | `githubProxy`（必填） |
+| `proxy` | 使用代理 | 不使用前缀，通过配置的 HTTP(S) / SOCKS5 代理连接 `github.com` | `proxyUrl`（必填） |
 
-比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败——2026-11-10 本机日志里就是 `Host startup exceeded 60 seconds`，而那一刻插件正卡在首次下载上；即便走加速线路，首次准备也可能要 1～2 分钟，仍然超预算。所以首次获取被放到**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。
+每种方式只显示自己需要的字段；另两个字段即使旧配置里还留着，也不会参与这条路线，页面保存时也不会带上它们。
 
-```text
-matlab-agentic: github: gh-proxy.com -> ghfast.top -> direct (region china from market)
-matlab-agentic: no MATLAB Agentic Toolkit found; downloading the newest release in the background so the fetch cannot hold up startup
-matlab-agentic: the MATLAB MCP Server binary is missing; downloading it in the background so the fetch cannot hold up startup
-```
+- **没有回退、没有排名、没有区域逻辑。** 前缀模式只尝试你填的那一个前缀；代理模式只走你填的那一个代理；直连模式没有备用线路。失败（连接超时、HTTP 错误、校验失败等）直接报告，不会悄悄改走另一条线路，也不会读取 DSH 市场的下载区域或 profile 的 `.dsh-market/state.json`。`DSHM_GITHUB_PROXY` 等环境变量也不参与选路。
+- **直连 / 前缀绕过 DSH 的环境代理。** DSH 0.4 会根据启动环境把 `HTTP(S)_PROXY` 应用到全局 `fetch`；本插件的 direct 与 prefix 请求使用自带的 socket 级 HTTP 传输（`node:https` / `node:http`），不经过那个全局 `fetch`。所以“直连”就是直连，“前缀”就是唯一的前缀。需要环境代理时请明确选“使用代理”并填写地址。
+- **元数据与包体走同一条路线。** 版本检查、摘要读取与下载用的都是当前方式的那一条路线，不会为了“保险”偷偷直连 `api.github.com`。
+- **错误提示分两段。** 页面先显示原始错误（HTTP 状态、连接失败、超时、校验值等），下面再给一段**中文解决方案**：检查当前下载方式的地址，更换前缀 / 代理 / 网络，或适当调大“准备预算（ms）”；校验失败时提示重试或换下载方式。状态、进度和依赖表里的错误都遵循这个顺序。
+- **旧配置可迁移。** 没有 `downloadMode` 时：`useProxy: true` 视为 `proxy`，有 `githubProxy` 视为 `prefix`，否则为 `direct`。显式的 `downloadMode` 永远优先。旧版逗号/空白分隔的多个前缀只保留第一个可用项，不留下候选链。`downloadRegion` 字段仍被 schema 接受，但不再影响下载。
 
-此时 `status.phase` 是 `provisioning`；后台完成后变成 `ready`，日志接着出现 `extracted … from matlab/matlab-agentic-toolkit MATK-2026.11.a via gh-proxy.com`、`installed …`、`connected; tools appear as mcp__matlab__<tool>`。想“启动即等到准备好”就调 `provisionWaitMs`，但请留在 60 秒以内：
-
-```yaml
-- id: matlab-agentic
-  config:
-    provisionWaitMs: 30000   # 最多等 30 秒；没完成的部分继续在后台跑
-```
-
-前缀的用法与公共反代一致：把完整目标 URL 放进路径（`https://gh-proxy.com/https://github.com/...`）。工具包的 `archive/refs/tags/<tag>.tar.gz` 与二进制的 `releases/latest/download/...` 走同一串线路（DSH 市场的 git 线路把直连放首位，因为它只读 ref 广告；这里搬的是几 MB 的包体，所以把加速线路放前面）。每条线路都以直连收尾：镜像挂了应该退化成“慢”，而不是“启动不了”。真正的下载前，插件对候选线路各发一个**1 字节的 Range GET**（不是 HEAD）：HEAD 在部分公共前缀上会被挂起，而且测不到包体路径；测到的线路按耗时排前，直连永远收尾，单个探测 4 秒封顶。
-
-实际走了哪条线路，日志与状态路由都会写明：
+后台下载时 `status.phase` 是 `provisioning`；完成后变成 `ready`。实际用了哪条线路，日志与状态路由都会写明：
 
 ```text
+matlab-agentic: github: prefix via gh-proxy.com
 matlab-agentic: downloading https://gh-proxy.com/https://github.com/matlab/matlab-agentic-toolkit/archive/refs/tags/MATK-2026.11.a.tar.gz
-matlab-agentic: extracting 1433 file(s) from matlab/matlab-agentic-toolkit MATK-2026.11.a
-matlab-agentic: downloading https://gh-proxy.com/https://github.com/matlab/matlab-mcp-server/releases/download/v0.16.0/matlab-mcp-server-windows-x64.exe
 matlab-agentic: installed …\.dsh\matlab\bin\matlab-mcp-server.exe (19905376 bytes via gh-proxy.com; sha256 7c70fdc6…d1883ea)
 ```
 
 ```json
-"github": { "region": "china", "regionSource": "market", "proxy": null, "proxySource": "none",
-            "routes": ["gh-proxy.com", "ghproxy.imciel.com", "fastgit.cc", "direct"] },
+"github": { "mode": "prefix", "routes": ["gh-proxy.com"], "trafficProxy": null },
 "server": { "path": "…\\matlab-mcp-server.exe", "source": "download", "downloaded": true,
             "route": "gh-proxy.com", "tag": "v0.16.0", "verified": true }
 ```
 
-显式指定线路（profile 的 `cordis.patch.yml`）：
+显式指定下载方式（profile 的 `cordis.patch.yml`）：
 
 ```yaml
 - id: matlab-agentic
   config:
-    githubProxy: https://gh-proxy.com    # 自定义或固定一条前缀
-    # downloadRegion: china              # 没有 DSH 市场（例如纯 CLI profile）时可强制区域
-    # provisionTimeoutMs: 600000         # 线路较慢时放宽单次首次准备的预算
+    downloadMode: prefix
+    githubProxy: https://gh-proxy.com    # prefix 模式必填，只接受这一个 HTTPS 前缀
+    # downloadMode: proxy
+    # proxyUrl: socks5://192.168.6.1:38152
+    # downloadMode: direct                 # 不需要任何额外字段
+    # provisionTimeoutMs: 600000           # 线路较慢时放宽单次首次准备的预算
 ```
 
-预算是硬边界：单次首次准备默认 600 秒，每条线路另有“无数据 30 秒即放弃”的看门狗；解压本身就发生在同一次预算里。默认 600 秒是为了 Simulink 工具包约 21 MB 的源码包——在中国大陆的公共镜像上它常以 80–120 kB/s 传输，300 秒刚好在最后几 MB 处耗尽；600 秒让一条慢但持续有数据的线路跑完，而真正停住的线路仍会在 30 秒后被换掉。后台任务仍然是有界的，不会把启动拖成“打不开”。
+### 前缀加速
 
-前缀只接受 `https://`、不含凭据与查询串——下载的是随后要执行的程序，明文或可改写的线路等于允许中间人替换它。环境变量里的值不合法时只在日志告警并忽略（那是运维的设置，不是本插件的配置）；`githubProxy` 配置不合法会直接激活失败，并给出可用的写法。前缀只影响“从哪里搬字节”，不决定“字节是否可信”：可信性由下一节的摘要校验兜底。
+前缀的用法与公共反代一致：把完整目标 URL 放进路径（`https://gh-proxy.com/https://github.com/...`）。工具包的 `archive/refs/tags/<tag>.tar.gz` 与二进制的 `releases/latest/download/...` 都走这同一个前缀。前缀只接受 `https://`、不含凭据与查询串——下载的是随后要执行的程序，明文或可改写的线路等于允许中间人替换它；`githubProxy` 不合法会直接激活失败，并给出可用写法。前缀只影响“从哪里搬字节”，不决定“字节是否可信”：可信性由下一节的摘要校验兜底。
 
-### 用代理下载（http(s) / socks5）
+### 使用代理（http(s) / socks5）
 
-有些网络到 github.com 只有一条路：本机或路由器上的代理。这时打开 **设置 → MATLAB → 下载 → 使用代理**，填一个地址：
+有些网络到 `github.com` 只有一条路：本机或路由器上的代理。选择 **使用代理**，填一个地址：
 
 ```yaml
 - id: matlab-agentic
   config:
-    useProxy: true
+    downloadMode: proxy
     proxyUrl: socks5://192.168.6.1:38152     # 也可以是 http://192.168.6.1:38151 或 https://…
 ```
 
-- **代理是一种传输，不是又一层加速**：目标主机仍然是 `github.com`，请求通过代理的 `CONNECT` 隧道（http/https 代理）或 SOCKS5 握手（域名交给代理解析）送出去。因此打开代理后**不叠加** DSH 的加速前缀与下载区域——设置页会把“GitHub 加速前缀 / 下载区域 / 当前线路”换成代理地址与“实际线路”，状态路由也会写成 `routes: ["direct"]`、`trafficProxy: "…"`。两者同时配置时以代理为准，不会出现“前缀套代理”的二跳。
-- **检查和下载走同一条代理**：版本探测（`api.github.com`、发布页、jsDelivr）与包体都使用同一个 `fetch`，所以一个只能通过代理上网的环境里，“检查更新”也有答案，而不只是下载能跑。
-- **开关与地址是一个决定**：打开开关却不填地址、或地址不是 `http(s)://主机[:端口]` / `socks5://主机[:端口]`（可带 `用户名:密码@`），保存时页面就拦下；直接写进 `cordis.patch.yml` 时则是激活失败并给出可用写法——配置错误早失败，不留下“看起来配了、其实没生效”的状态。关闭开关时地址照旧保留但**不生效**，方便切回来。
+- **代理是一种传输，不是又一层加速**：目标主机仍然是 `github.com`，请求通过代理的 `CONNECT` 隧道（http/https 代理）或 SOCKS5 握手（域名交给代理解析）送出去。代理模式不使用前缀，也没有直连兜底。
+- **检查和下载走同一条代理**：版本探测（`api.github.com`、发布页、jsDelivr）与包体都使用同一个代理传输。
+- **模式与地址是一个决定**：在代理模式下不填地址，或地址不是 `http(s)://主机[:端口]` / `socks5://主机[:端口]`（可带 `用户名:密码@`），保存时页面就拦下；直接写进 `cordis.patch.yml` 时则是激活失败并给出可用写法。切到其他模式时 `proxyUrl` 可以保留但不生效，方便切回来。
 - **凭据不外泄**：状态路由与日志里只有 `scheme://host:port`，`用户名:密码@` 不会出现。
-- 代理只改变“怎么连”，不改变“装的是什么”：摘要校验、字节数校验、gzip/tar 结构校验全部照旧（实测：v0.17.0 的 20,062,048 字节二进制经 `http://` 与 `socks5://` 两种代理各下载一次，`verified: true`；MATLAB 工具包 1600 个文件同样经代理安装成功）。
+- 代理只改变“怎么连”，不改变“装的是什么”：摘要校验、字节数校验、gzip/tar 结构校验全部照旧。
 
+### 预算与日志
+
+预算是硬边界：单次首次准备默认 600 秒，每次传输另有“无数据 30 秒即放弃”的看门狗；解压本身就发生在同一次预算里。默认 600 秒是为了较慢的 Simulink 工具包源码包；600 秒让一条慢但持续有数据的线路跑完，而真正停住的线路仍会在 30 秒后失败。后台任务仍然是有界的，不会把启动拖成“打不开”。一次失败不会换到另一条路线；用户可按页面下方的中文建议检查地址、更换下载方式，或调大 `provisionTimeoutMs` 后重试。
 ### 下载的文件经过校验
 
 下载来的二进制会被执行，所以它不能只靠“看起来像程序”：
 
-- **Release 资产摘要**：GitHub 的 Release API 为每个资产公布 `sha256:<hex>`。插件在下载前读取摘要，下载过程中边写临时文件边算 SHA-256，**不一致就删掉临时文件、拒绝安装**，并换下一条线路；全部线路都对不上才报错。摘要优先**直连 `api.github.com`** 读取（不经加速前缀）——镜像可以送包体，但不该同时是“证明包体没被换过”的唯一来源；直连 API 不可达时才退回加速线路读取，并在日志里注明摘要来自镜像（仍能发现截断与损坏，但弱于直连）。
+- **Release 资产摘要**：GitHub 的 Release API 为每个资产公布 `sha256:<hex>`。插件在下载前读取摘要，下载过程中边写临时文件边算 SHA-256，**不一致就删掉临时文件、拒绝安装**并直接报错；不会自动换下一条线路。摘要与包体走当前下载方式的同一条路线；经前缀 / 代理读取摘要时日志会注明（仍能发现截断与损坏，但弱于直连）。
 - **完整性**：Release 公布的字节数与实际收到的字节数不一致（截断）同样拒绝；没有摘要可查时，响应声明的 `content-length` 也会核对。
 - **工具包压缩包**：GitHub 对按 tag 动态生成的源码包不提供 `digest`，所以校验的是“这份包完整且结构正确”：`content-length` 与实际字节数一致、gzip CRC、tar 头校验和、拒绝绝对路径 / `..` / 越界符号链接；解压只写空的 `*.incoming`，完整成功后才替换旧目录。
 - **摘要不可得时**：如果连 API 都读不到（例如网络只放行下载、封了 API），安装仍会继续，并在日志里写明“本次未校验”；不会因为校验服务不可达而让用户失去 MATLAB 工具。
@@ -475,7 +470,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 
 | 能力 | 本插件 | 需要额外一步 |
 | --- | --- | --- |
-| MATLAB MCP Server 二进制 | ✅ 自动下载官方 Release（19.9 MB，实测 v0.16.0，经加速线路 52 秒） | 离线/内网：手动下载后设 `mcpServerPath` |
+| MATLAB MCP Server 二进制 | ✅ 自动下载官方 Release（19.9 MB，实测 v0.16.0，经唯一前缀 52 秒） | 离线/内网：手动下载后设 `mcpServerPath` |
 | 5 个 MCP 工具 + 2 个 `guidelines://` 资源 | ✅ 探测即通过 | — |
 | 技能文件落地 | ✅ 自动安装两个官方工具包的最新 Release 源码包（MATLAB 24 组 / 158 个技能，实测 `MATK-2026.11.a`；Simulink 15 组 / 56 个技能，实测 `SATK-2026.12.b`） | 离线/内网：手动解压后设 `toolkitRoots` |
 | 技能挂载数量 | ✅ 默认全量：MATLAB 24 组 / 158 个 + Simulink 15 组 / 56 个 | 想省 token 就在设置页按模块收窄，或写 `skillGroups` |
@@ -503,9 +498,9 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | Linux 上 `status.matlab.root` 变成 `/usr/local` 这类目录 | 1.2.14 起已修：`PATH` 上的 `matlab` 是软链时先解析真实路径，并要求该目录同时有 `bin/` 与 `toolbox/`，否则继续找 `/usr/local/MATLAB`、`/opt/MATLAB`。旧版本可显式设 `matlabRoot` |
 | Linux 服务器上 MATLAB 工具调用卡住或很慢 | 确认 `displayMode` 是 `nodesktop`（Linux 默认值）。`desktop` 会要求 MATLAB 开一个服务器上没有的窗口；旧版本默认就是 `desktop`，可显式改成 `nodesktop` |
 | MATLAB 命令窗口没有出现“DeepSeek is connected to MATLAB” | `nodesktop` 下厂商会跳过这句连接提示（没有桌面窗口可写），属预期；需要它时设 `displayMode: desktop` 并保证 `DISPLAY` 可用 |
-| 首次启动卡在下载、最后进了恢复助手 | 直连 GitHub 在国内约 7 KB/s；先看日志里 `github: …` 一行用了哪条线路。把 DSH 市场的下载区域设为“中国区”，或设 `githubProxy` / `DSHM_GITHUB_PROXY`（见“首次下载”一节） |
+| 首次启动卡在下载、最后进了恢复助手 | 直连 GitHub 在国内可能很慢；先看日志里 `github: …` 一行用了哪条线路，再在 设置 → MATLAB → 下载 选择“前缀加速”（填写一个可用 HTTPS 前缀）或“使用代理”（见“首次下载”一节） |
 | 下载失败（企业代理） | DSH 启动器会把 `HTTPS_PROXY` 应用到 `fetch`；纯 Node 环境下需 `NODE_USE_ENV_PROXY=1`。也可手动下载二进制后设 `mcpServerPath` |
-| 日志出现 `checksum mismatch` 或 `incomplete download` | 加速线路返回的字节与 GitHub 公布的 `sha256` / 字节数不一致（镜像缓存截断，或被替换）。插件已删掉临时文件、拒绝安装，并尝试下一条线路；换一条前缀重试，持续出现说明该镜像不可信。直连 `api.github.com` 读不到摘要时日志会写明“本次未校验” |
+| 日志出现 `checksum mismatch` 或 `incomplete download` | 当前下载方式返回的字节与 GitHub 公布的 `sha256` / 字节数不一致（缓存截断或被替换）。插件已删掉临时文件、拒绝安装，**不会自动换下一条线路**；请重试，仍失败时更换前缀 / 代理 / 下载方式。摘要经前缀或代理读取时日志会注明本次校验较弱 |
 | 设置页保存报 `not volatile` / 400 | 只有 `.volatile()` 字段能从页面保存；其余字段请写进 `cordis.patch.yml` 后重启 |
 | 设置页保存 / 检查更新 / 安装依赖报 `HTTP 405` | 宿主进程还在运行升级前的 Host 代码（插件只在激活时载入）。重启 DSH 或重新加载插件即可；1.0.1 起写操作改走 carrier 的 `handler`，不再被框架的 GET/HEAD 规则拦下 |
 | 设置页保存报 409 | 另一个窗口先改过同一份配置：页面会自动重新载入，确认后重试 |
@@ -513,19 +508,26 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 改了设置但技能没变 | 看日志有没有 `settings applied`；若仍在 `provisioning`，等后台准备完成后会自动重挂 |
 | 安装时 pnpm 提示缺少 peer `@deepseek-ai/*` | 预期行为：这些包由 DSH 运行时的安装范围提供，不需要装进 profile |
 | 商店安装报“Windows 不允许替换正在被打开的文件”（点名 `dsh-matlab`） | pnpm 想整目录替换旧版本，而 Windows 拒绝改名手里有句柄的目录。插件包内没有原生模块、没有安装期脚本，运行的二进制与工具包都在 `$DSH_HOME/matlab`，所以被占用的是**旧包的目录**而不是本插件正在用的数据：完全退出 DSH（不是刷新页面）后重装一次即可；市场已把 `package.json` / `pnpm-lock.yaml` 恢复成操作前状态，失败不会把旧版本弄坏。新版走 Release 包安装，要替换的内容只有约 100 KB、几十个文件，撞上查毒/索引扫描的窗口也随之变小 |
-| 商店安装很慢或卡在下载 | 1.2.0 起商店装的是 Release 上的预构建 `.tgz`，不再克隆仓库；若仍然慢，看日志 `route probe: …` 一行，插件会先量一遍可用线路再下载。国内可把市场下载区域设为“中国区”，或把 `githubProxy` 写成多个前缀（逗号分隔），由插件挑最快的一条 |
+| 商店安装很慢或卡在下载 | 1.2.0 起商店装的是 Release 上的预构建 `.tgz`，不再克隆仓库；若下载依赖仍然慢，在 设置 → MATLAB → 下载 选择“前缀加速”并填写一个可用 HTTPS 前缀，或选择“使用代理”。插件不再测速排名，也不会把一个前缀写成多个候选 |
 | 安装/升级后要重启吗 | 不需要。市场会热挂载 `matlab-agentic` 这一行，刷新页面即可；只有市场提示“热挂载失败，重启后生效”时才重启一次 |
 
 ## 开发
 
 ```bash
 pnpm install         # 只为开发：装 @deepseek-ai/cordis，用于激活契约测试
-node --test          # 211 个用例；插件本身无构建步骤、无运行时依赖
+node --test          # 单元/组件测试；插件本身无构建步骤、无运行时依赖
+
+# 下载测试是每次验证的必跑项：实际清空已有依赖，再经所选下载方式重新下载三件产物
+node scripts/download-live.mjs --mode prefix --prefix https://gh-proxy.com --home "$DSH_HOME"
+node scripts/download-live.mjs --mode proxy --proxy http://127.0.0.1:8080 --home "$DSH_HOME"
+node scripts/download-live.mjs --mode direct --home "$DSH_HOME"
 
 # 发版：手动触发一次 workflow，由它建 Release 并把同一版本发到 npm
 gh workflow run release.yml -f version=1.3.1
 gh run watch         # 看这次发布跑完（打标签、两个资产、npm 三步都会自检）
 ```
+
+**为什么 `node --test` 不算下载测试：** 它会绕开真实网络（或在没有网络时跳过）。`scripts/download-live.mjs` 会把 `<DSH_HOME>/matlab`（默认 `$DSH_HOME`，否则 `~/.dsh`）改名成同级的 `.live-test-backup-<时间>`，**实际清空已有依赖**，然后只用生产下载代码与真实网络重新下载 MATLAB MCP Server 二进制（通过 Release SHA-256 校验）和 MATLAB / Simulink 两个 Agentic Toolkit 最新 Release，解压后用 `--version`、`.dsh-matlab-release.json` 与 `discoverToolkits()` 核验；成功才删除备份，失败会清掉半成品并恢复原安装。在真实 profile 上跑之前先停掉 DSH 服务；更安全的做法是把已有 `matlab` 目录复制到一个临时 DSH home，再用 `--home` 指过去（本地验证即这样做的）。`npm run test:download -- --mode prefix --prefix …` 是同一入口。
 
 **发布是手动触发的，不随 commit 自动发生。** 推送 `main` 永远不产生版本；发版只有两条路：上面的 `workflow_dispatch`（推荐，由它改版本号、推 bump commit、打标签、建 Release、发 npm），或手工推一个 `v*` 标签让同一个 workflow 走“标签模式”。两条路都幂等：重复触发同一版本时，已存在的版本号 / 标签 / 资产 / npm 包各自跳过，所以它也是失败后的重试入口。
 
@@ -543,9 +545,9 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
   - `lib/toolkit.js` + `lib/yaml-mini.js` — 读 MathWorks `manifest.yaml`（技能组、`mcp-server-extensions`）
   - `lib/matlab-root.js` / `lib/mcp-binary.js` / `lib/release.js` — 发现与获取
   - `lib/integrity.js` — 下载校验：Release 资产的 SHA-256、声明字节数与响应长度
-  - `lib/github.js` — 沿用 DSH 的 GitHub 加速（区域、多个前缀、1 字节 Range GET 实测选路、回退链，以及 profile 市场状态的读取）；打开代理时退化为单一直连线路
+  - `lib/github.js` — 三种下载方式（直连 / 单个前缀 / 代理）的路线解析；每个方式只得到一条路线，没有回退、排名、区域或市场状态逻辑
   - `lib/proxy.js` — 用户指定的传输代理：HTTP(S) `CONNECT` 与 SOCKS5 握手，交给 `http.js` 的同一套请求/重定向/流式响应处理
-  - `lib/http.js` — 加速线路与代理共用的 `node:https` 传输：全局 `fetch` 在部分公共前缀上会停在响应头之前，这里提供同一 `Response` 契约的流式实现，并接受一个已经连好的 socket
+  - `lib/http.js` — 直连 / 前缀 / 代理共用的 socket 级 HTTP 传输：direct/prefixed 请求不经过会被 DSH 0.4 环境代理改写的全局 `fetch`，这里提供同一 `Response` 契约的流式实现，并接受一个已经连好的 socket
   - `lib/fs-replace.js` — 替换已安装文件/目录时对“目标仍被占用”（Windows 上常见）做有界重试
   - `lib/args.js` — 把设置翻译成 MATLAB MCP Server 官方参数（含 `existing` 模式的互斥规则）
   - `lib/probe.js` — 一次性 stdio MCP 握手

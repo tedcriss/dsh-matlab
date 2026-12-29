@@ -94,42 +94,77 @@ test('normalizes a githubProxy prefix and rejects one it cannot use', () => {
   // A configured prefix is a statement the plugin can check, so a broken one
   // must fail activation instead of quietly downloading direct.
   for (const broken of ['http://gh-proxy.com', 'ftp://mirror.example', 'https://user:pw@mirror.example', 'https://mirror.example/?a=1']) {
-    assert.throws(() => resolveOptions(baseConfig({ githubProxy: broken })), /githubProxy must be one or more HTTPS prefixes/u)
+    assert.throws(() => resolveOptions(baseConfig({ githubProxy: broken })), /githubProxy must be a single HTTPS prefix/u)
   }
+  assert.throws(() => resolveOptions(baseConfig({ githubProxy: 'not a url' })), /githubProxy must be a single HTTPS prefix/u)
 })
 
-test('accepts several GitHub prefixes and keeps them in order', () => {
+test('keeps only the first prefix of a legacy list, with no list left to fall back through', () => {
   const options = resolveOptions(baseConfig({ githubProxy: 'https://gh-proxy.com, https://ghfast.top/' }))
   assert.equal(options.githubProxy, 'https://gh-proxy.com')
-  assert.deepEqual(options.githubProxies, ['https://gh-proxy.com', 'https://ghfast.top'])
+  assert.equal(options.githubProxies, undefined)
+  assert.equal(options.downloadMode, 'prefix')
 })
 
-test('turns the proxy switch into a parsed transport, and only while it is on', () => {
-  const off = resolveOptions(baseConfig({ proxyUrl: 'http://127.0.0.1:8080' }))
-  assert.equal(off.useProxy, false)
-  assert.equal(off.proxy, undefined, 'an address in the form is not a decision to use it')
-  assert.equal(off.proxyUrl, 'http://127.0.0.1:8080', 'the stored address stays readable for the page')
+test('resolves direct, prefix and proxy modes, with the legacy fields only as a migration', () => {
+  assert.equal(resolveOptions(baseConfig()).downloadMode, 'direct')
+  assert.equal(resolveOptions(baseConfig({ downloadRegion: 'china' })).downloadMode, 'direct')
+  assert.equal(resolveOptions(baseConfig({ githubProxy: 'https://gh-proxy.com' })).downloadMode, 'prefix')
+  assert.equal(
+    resolveOptions(baseConfig({ useProxy: true, proxyUrl: ' socks5://127.0.0.1:1080 ' })).downloadMode,
+    'proxy',
+  )
 
-  const on = resolveOptions(baseConfig({ useProxy: true, proxyUrl: ' socks5://127.0.0.1:1080 ' }))
-  assert.equal(on.useProxy, true)
+  // An explicit mode always wins, even when the hidden legacy fields still
+  // hold values from an earlier release.
+  const direct = resolveOptions(baseConfig({
+    downloadMode: 'direct',
+    githubProxy: 'https://gh-proxy.com',
+    useProxy: true,
+    proxyUrl: 'http://127.0.0.1:8080',
+  }))
+  assert.equal(direct.downloadMode, 'direct')
+  assert.equal(direct.proxy, undefined, 'the proxy is parsed only in proxy mode')
+  const prefix = resolveOptions(baseConfig({
+    downloadMode: 'prefix',
+    githubProxy: 'https://gh-proxy.com',
+    useProxy: true,
+    proxyUrl: 'http://127.0.0.1:8080',
+  }))
+  assert.equal(prefix.downloadMode, 'prefix')
+  assert.equal(prefix.proxy, undefined)
+})
+
+test('turns the proxy mode into a parsed transport, and only in that mode', () => {
+  const direct = resolveOptions(baseConfig({ proxyUrl: 'http://127.0.0.1:8080' }))
+  assert.equal(direct.downloadMode, 'direct')
+  assert.equal(direct.proxy, undefined, 'an address in the form is not a decision to use it')
+  assert.equal(direct.proxyUrl, 'http://127.0.0.1:8080', 'the stored address stays readable for the page')
+
+  const on = resolveOptions(baseConfig({ downloadMode: 'proxy', proxyUrl: ' socks5://127.0.0.1:1080 ' }))
+  assert.equal(on.downloadMode, 'proxy')
   assert.deepEqual(on.proxy, { protocol: 'socks5:', host: '127.0.0.1', port: 1080 })
   assert.equal(on.proxyUrl, 'socks5://127.0.0.1:1080')
 })
 
-test('refuses a proxy switch that names no usable address', () => {
-  // The switch and the address are one decision: saving half of it would leave
+test('refuses a selected mode that names no usable prefix or proxy', () => {
+  // The mode and the address are one decision: saving half of it would leave
   // a setting that cannot download anything.
   assert.throws(
-    () => resolveOptions(baseConfig({ useProxy: true })),
-    /proxyUrl must be set when useProxy is on/u,
+    () => resolveOptions(baseConfig({ downloadMode: 'prefix' })),
+    /githubProxy must be set when downloadMode is "prefix"/u,
   )
   assert.throws(
-    () => resolveOptions(baseConfig({ useProxy: true, proxyUrl: '   ' })),
-    /proxyUrl must be set when useProxy is on/u,
+    () => resolveOptions(baseConfig({ downloadMode: 'proxy' })),
+    /proxyUrl must be set when downloadMode is "proxy"/u,
+  )
+  assert.throws(
+    () => resolveOptions(baseConfig({ downloadMode: 'proxy', proxyUrl: '   ' })),
+    /proxyUrl must be set when downloadMode is "proxy"/u,
   )
   for (const broken of ['127.0.0.1:8080', 'socks4://h:1080', 'http://h:1/path', 'not a url']) {
     assert.throws(
-      () => resolveOptions(baseConfig({ useProxy: true, proxyUrl: broken })),
+      () => resolveOptions(baseConfig({ downloadMode: 'proxy', proxyUrl: broken })),
       /proxyUrl must be an http:\/\/, https:\/\/ or socks5:\/\/ address/u,
       `accepted ${broken}`,
     )

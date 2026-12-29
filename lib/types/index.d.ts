@@ -59,13 +59,15 @@ export interface ConfigOptions {
   mcpServerPath: string
   /** Download the binary and the newest toolkit release when absent. */
   autoProvision: boolean
-  /** HTTPS GitHub acceleration prefix, for example `https://gh-proxy.com`; empty follows DSH's own setting. */
+  /** How downloads reach github.com: `direct`, one `prefix`, or a `proxy`. Defaults to `direct`; `prefix` and `proxy` require their own field. */
+  downloadMode: 'direct' | 'prefix' | 'proxy'
+  /** HTTPS GitHub acceleration prefix, for example `https://gh-proxy.com`; required in `prefix` mode. Only the first entry of a legacy list is kept. */
   githubProxy: string
-  /** Send update checks and downloads through `proxyUrl` instead of the acceleration prefixes. */
+  /** Legacy switch, read only when `downloadMode` is absent: true migrates to `proxy`. */
   useProxy: boolean
-  /** Proxy address: `http://host:port`, `https://host:port` or `socks5://host:port`, optionally with `user:password@`. Required when `useProxy` is on. */
+  /** Proxy address: `http://host:port`, `https://host:port` or `socks5://host:port`, optionally with `user:password@`. Required in `proxy` mode. */
   proxyUrl: string
-  /** Download region; `auto` follows DSH's market setting. */
+  /** Legacy field: ignored by the three-mode download path. */
   downloadRegion: 'auto' | 'china' | 'global'
   /** Budget for one first-time transfer (binary download or toolkit clone) in milliseconds. */
   provisionTimeoutMs: number
@@ -169,19 +171,19 @@ export interface ActivationStatus {
     /** Route the download came through, when this plugin downloaded it. */
     readonly route?: string
   }
-  /** The GitHub acceleration this activation resolved and where it came from. */
+  /** The one download route this activation resolved. */
   readonly github?: {
-    readonly region: 'china' | 'global'
-    readonly regionSource: 'config' | 'market' | 'default'
-    readonly proxy: string | null
-    readonly proxySource: 'config' | 'environment' | 'market' | 'none'
+    readonly mode: 'direct' | 'prefix' | 'proxy'
+    /** Exactly one entry: `direct`, the prefix host, or the credential-free proxy label. */
     readonly routes: readonly string[]
+    /** Where bytes travel in proxy mode; `null` otherwise. Never carries credentials. */
+    readonly trafficProxy: string | null
   }
   /** First-time fetch progress, mirrored by `GET /plugin/matlab/progress`. */
   readonly progress?: {
     readonly active: boolean
     readonly kind: 'install' | 'update'
-    readonly stage: 'idle' | 'toolkit' | 'download' | 'done' | 'failed'
+    readonly stage: 'idle' | 'toolkit' | 'download' | 'done' | 'failed' | 'cancelled'
     /** Which toolkit a `toolkit` stage is fetching. */
     readonly toolkit?: 'matlab' | 'simulink' | null
     readonly bytes: number
@@ -189,6 +191,7 @@ export interface ActivationStatus {
     readonly route?: string
     readonly startedAt?: number
     readonly error?: string
+    readonly errorHint?: string | null
   }
   readonly toolkit?: readonly {
     readonly root: string
@@ -208,6 +211,7 @@ export interface ActivationStatus {
   readonly diagnostics?: 'pending' | 'done'
   readonly warnings: readonly string[]
   readonly error?: string
+  readonly errorHint?: string | null
 }
 
 /** Options for {@link buildMcpServerArgs}. */
@@ -296,8 +300,8 @@ export declare function assetUrl(asset: string, tag?: string): string
  */
 export declare function looksLikeExecutable(platform: string, head: Uint8Array | undefined): boolean
 
-/** Public prefixes DSH's market ships for its China download region, best first. */
-export declare const CHINA_GITHUB_ROUTES: readonly string[]
+/** The three download modes, in the order the segmented control presents them. */
+export declare const DOWNLOAD_MODES: readonly ['direct', 'prefix', 'proxy']
 
 /**
  * Normalize one HTTPS acceleration prefix.
@@ -307,11 +311,11 @@ export declare const CHINA_GITHUB_ROUTES: readonly string[]
 export declare function normalizeGithubProxy(value: unknown): string | null
 
 /**
- * Read every acceleration prefix out of one configured value.
+ * Read the one prefix a download mode uses from a raw legacy value.
  * @param value - raw `githubProxy` value, comma- or whitespace-separated.
- * @returns distinct normalized prefixes, in the order they were written.
+ * @returns the first normalized usable prefix, or `null`.
  */
-export declare function splitGithubProxies(value: unknown): string[]
+export declare function firstGithubProxy(value: unknown): string | null
 
 /**
  * Wrap a GitHub URL in a prefix route.
@@ -321,59 +325,42 @@ export declare function splitGithubProxies(value: unknown): string[]
  */
 export declare function throughProxy(route: string | null, url: string): string
 
-/**
- * Build the ordered route chain for one region and prefix list.
- * @param options - resolved region and custom prefixes.
- * @returns ordered routes ending in the direct one.
- */
-export declare function routesFor(options: {
-  region: 'china' | 'global'
-  proxy?: string | null
-  proxies?: readonly string[]
-}): (string | null)[]
+/** The single route a download mode resolves to. */
+export interface DownloadRoute {
+  readonly mode: 'direct' | 'prefix' | 'proxy'
+  /** `null` for direct and proxy; the prefix for prefix mode. */
+  readonly route: string | null
+  /** Exactly one entry, never a direct fallback added after a prefix. */
+  readonly routes: readonly (string | null)[]
+  readonly prefix: string | null
+  /** `scheme://host:port` of the proxy in use, without credentials; `null` otherwise. */
+  readonly trafficProxy: string | null
+}
 
 /**
- * Measure the accelerated routes of one chain and put the fastest first.
- * @param routes - chain from {@link routesFor}.
- * @param options - the URL about to be downloaded, seams, and diagnostics.
- * @returns the same routes, accelerated ones ordered by measured speed.
+ * Resolve one download route from the explicit mode and its required field.
+ * @param options - the resolved mode, prefix, and parsed proxy.
+ * @returns the one route, with no fallback chain.
  */
-export declare function rankRoutes(
-  routes: readonly (string | null)[],
-  options?: {
-    url?: string
-    fetchImpl?: typeof fetch
-    timeoutMs?: number
-    log?: (entry: { level: string; message: string }) => void
-  },
-): Promise<(string | null)[]>
-
-
-
-/**
- * Resolve the acceleration this process should use.
- * @param options - configured statement, DSH facts, and seams.
- * @returns the effective region, prefixes, where each came from, and the routes.
- */
-export declare function resolveGithubAcceleration(options?: {
+export declare function resolveDownloadRoute(options: {
+  mode: 'direct' | 'prefix' | 'proxy' | string
   githubProxy?: string | null
-  githubProxies?: readonly string[]
-  downloadRegion?: 'auto' | 'china' | 'global'
-  /** A parsed traffic proxy from {@link parseProxyUrl}; it replaces the route chain. */
   proxy?: ParsedProxy
-  profileDirectory?: string
-  env?: NodeJS.ProcessEnv
-  log?: (entry: { level: string; message: string }) => void
-}): Promise<{
-  region: 'china' | 'global'
-  regionSource: 'config' | 'market' | 'default' | 'proxy'
-  proxy: string | null
-  proxies: string[]
-  source: 'config' | 'environment' | 'market' | 'none' | 'proxy'
-  routes: (string | null)[]
-  /** `scheme://host:port` of the proxy in use, without credentials; `undefined` otherwise. */
-  trafficProxy?: string
-}>
+}): DownloadRoute
+
+/** The short, credential-free label of one resolved route. */
+export declare function routeLabel(route: string | null): string
+
+/** A Chinese remedy printed below a raw download error. */
+export declare function downloadHint(
+  message?: unknown,
+  options?: {
+    downloadMode?: 'direct' | 'prefix' | 'proxy'
+    githubProxy?: string
+    proxy?: ParsedProxy
+    provisionTimeoutMs?: number
+  },
+): string | undefined
 
 /** One parsed traffic proxy: HTTP(S) `CONNECT` or SOCKS5. */
 export interface ParsedProxy {
@@ -411,6 +398,7 @@ export interface UpdateStatus {
   readonly latest?: string
   readonly outdated: boolean
   readonly error?: string
+  readonly errorHint?: string
 }
 
 /** The result of checking every artifact for newer published versions. */
@@ -453,7 +441,7 @@ export declare function isNewer(latest: unknown, current?: unknown): boolean
 
 /**
  * Ask GitHub which release of a repository is newest.
- * @param options - repository slug, acceleration routes, and seams.
+ * @param options - repository slug, the download route, and seams.
  * @returns the newest tag, the route that answered, and how it answered.
  */
 export declare function latestRelease(options?: {
@@ -475,7 +463,7 @@ export declare function releaseTagFromText(text: unknown): string | undefined
 
 /**
  * Ask GitHub which MATLAB MCP Server release is newest.
- * @param options - acceleration routes and seams.
+ * @param options - the download route and seams.
  * @returns the newest tag, its version, and the route that answered.
  */
 export declare function latestServerRelease(options?: {
@@ -689,13 +677,11 @@ export declare function resolveOptions(config: ConfigOptions): {
   disableTelemetry: boolean
   mcpServerPath?: string
   autoProvision: boolean
+  downloadMode: 'direct' | 'prefix' | 'proxy'
   githubProxy?: string
-  githubProxies: string[]
-  useProxy: boolean
   proxyUrl?: string
-  /** The parsed proxy the transport uses; `undefined` while the switch is off. */
+  /** The parsed proxy the transport uses; `undefined` outside proxy mode. */
   proxy?: ParsedProxy
-  downloadRegion: 'auto' | 'china' | 'global'
   provisionTimeoutMs: number
   provisionWaitMs: number
   toolkitRoots: string[]

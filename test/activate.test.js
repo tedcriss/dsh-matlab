@@ -609,17 +609,14 @@ test('provisions over the configured GitHub acceleration and reports the route',
     },
   })
 
-  // The download and the clone share one chain, direct route last: a mirror that
-  // dies must degrade to slow, never to a profile that cannot start.
-  assert.deepEqual(requested.routes, ['https://gh-proxy.com', null])
+  // The download and the clone share the one selected prefix. There is no
+  // direct fallback: a dead prefix reports its failure.
+  assert.deepEqual(requested.routes, ['https://gh-proxy.com'])
   assert.equal(requested.provisionTimeoutMs, 300_000)
   assert.deepEqual(status.github, {
-    region: 'global',
-    regionSource: 'default',
-    proxy: 'https://gh-proxy.com',
-    proxySource: 'config',
-    routes: ['gh-proxy.com', 'direct'],
-    // No traffic proxy: the chain above is how the bytes travel.
+    mode: 'prefix',
+    routes: ['gh-proxy.com'],
+    // No traffic proxy: the prefix is how the bytes travel.
     trafficProxy: null,
   })
   assert.equal(status.server.downloaded, true)
@@ -653,12 +650,12 @@ test('a missing toolkit is installed from its newest release over the same route
 
   // Both toolkits are dependencies, so both are fetched, MATLAB first.
   assert.deepEqual(installs.map(options => options.kind), ['matlab', 'simulink'])
-  assert.deepEqual(installs[0].routes, ['https://gh-proxy.com', null])
+  assert.deepEqual(installs[0].routes, ['https://gh-proxy.com'])
   assert.equal(installs[0].timeoutMs, 120_000)
   assert.equal(typeof installs[0].onProgress, 'function')
   assert.equal(status.skills.length, 2)
   assert.equal(status.toolkitReleases[0].tag, 'MATK-2026.11.a')
-  assert.deepEqual(status.github.routes, ['gh-proxy.com', 'direct'])
+  assert.deepEqual(status.github.routes, ['gh-proxy.com'])
 })
 
 test('the install button fetches even when automatic provisioning is off', async t => {
@@ -1021,9 +1018,11 @@ test('a settings change re-resolves the MATLAB root and the download route', asy
       resolution.push({ root: options.explicit })
       return { root: options.explicit ?? '/auto/MATLAB', source: 'config', exists: true }
     },
-    resolveGithubAcceleration: async options => {
+    resolveDownloadRoute: options => {
       resolution.push({ proxy: options.githubProxy })
-      return { region: 'china', regionSource: 'config', proxy: null, source: 'none', routes: [null] }
+      return options.githubProxy
+        ? { mode: 'prefix', route: options.githubProxy, routes: [options.githubProxy], prefix: options.githubProxy, trafficProxy: null }
+        : { mode: 'direct', route: null, routes: [null], prefix: null, trafficProxy: null }
     },
   })
 

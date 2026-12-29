@@ -74,7 +74,7 @@ function fakeState(overrides = {}) {
     server: { path: 'C:\\bin\\matlab-mcp-server.exe', source: 'download', version: 'v0.16.0', downloaded: true, route: 'gh-proxy.com' },
     toolkit: [{ root: 'C:\\t', displayName: 'MATLAB', kind: 'matlab', groups: ['core'], extensionFiles: [] }],
     toolkitReleases: [{ root: 'C:\\t', kind: 'matlab', displayName: 'MATLAB', tag: 'MATK-2026.11.a', installedAt: '2026-11-05T23:18:23.000Z', managed: true }],
-    github: { region: 'china', regionSource: 'market', proxy: null, proxySource: 'none', routes: ['gh-proxy.com', 'direct'] },
+    github: { mode: 'prefix', routes: ['gh-proxy.com'], trafficProxy: null },
     progress: { active: false, stage: 'idle' },
     skills: [],
     probe: { ok: true, tools: [{ name: 'evaluate_matlab_code' }], resources: [{ uri: 'guidelines://coding' }] },
@@ -105,7 +105,7 @@ function fakeState(overrides = {}) {
       initializeMatlabOnStartup: false,
       disableTelemetry: false,
       githubProxy: undefined,
-      downloadRegion: 'auto',
+      downloadMode: 'direct',
       provisionTimeoutMs: 300_000,
       provisionWaitMs: 0,
       toolkitRoots: [],
@@ -141,7 +141,7 @@ test('reports the live state the Settings page renders', () => {
   // needs it for its "local tag" column.
   assert.equal(view.toolkitReleases[0].tag, 'MATK-2026.11.a')
   assert.deepEqual(view.probe.tools, ['evaluate_matlab_code'])
-  assert.deepEqual(view.github.routes, ['gh-proxy.com', 'direct'])
+  assert.deepEqual(view.github.routes, ['gh-proxy.com'])
   assert.equal(view.editable, false)
   assert.equal(view.revision, null)
 })
@@ -150,6 +150,36 @@ test('reports the Host platform so path examples match the machine', () => {
   const state = fakeState({ status: { platform: 'linux' } })
   state.ctx = fakeContext().ctx
   assert.equal(stateView(state).platform, 'linux')
+})
+
+test('a download error carries its raw cause and a Chinese remedy in state and progress', () => {
+  const state = fakeState({
+    status: { phase: 'failed', error: 'could not download: timed out after 30000 ms' },
+    config: {
+      downloadMode: { get: () => 'prefix' },
+      githubProxy: { get: () => 'https://gh-proxy.com' },
+      provisionTimeoutMs: { get: () => 45000 },
+    },
+    progress: {
+      active: false,
+      stage: 'failed',
+      bytes: 0,
+      error: 'checksum mismatch: the release publishes sha256 a, the download hashed to b',
+    },
+  })
+  state.ctx = fakeContext().ctx
+  const view = stateView(state)
+  assert.match(view.error, /timed out/u, 'the raw error stays above the suggestion')
+  assert.match(view.errorHint, /^建议：/u)
+  assert.match(view.errorHint, /前缀加速/u)
+  assert.match(view.errorHint, /gh-proxy\.com/u)
+  assert.match(view.errorHint, /准备预算（ms）/u)
+  assert.match(view.errorHint, /45000 ms/u)
+  assert.match(view.progress.errorHint, /^建议：/u)
+  assert.match(view.progress.errorHint, /校验失败/u)
+  // progressView alone uses the same options and keeps the same order.
+  const progress = progressView(state.progress, state.options)
+  assert.match(progress.errorHint, /校验失败/u)
 })
 
 test('reports a saved field before the remount catches up', () => {
@@ -336,25 +366,22 @@ test('reports the proxy switch and the route the Host really uses', () => {
   const state = fakeState({
     status: {
       github: {
-        region: 'global',
-        regionSource: 'proxy',
-        proxy: null,
-        proxySource: 'proxy',
-        routes: ['direct'],
+        mode: 'proxy',
+        routes: ['http://192.168.6.1:38151'],
         trafficProxy: 'http://192.168.6.1:38151',
       },
     },
     config: {
-      useProxy: { get: () => true },
+      downloadMode: { get: () => 'proxy' },
       proxyUrl: { get: () => 'http://192.168.6.1:38151' },
     },
   })
   state.ctx = fakeContext().ctx
   const view = stateView(state)
-  assert.equal(view.config.useProxy, true)
+  assert.equal(view.config.downloadMode, 'proxy')
   assert.equal(view.config.proxyUrl, 'http://192.168.6.1:38151')
   assert.equal(view.github.trafficProxy, 'http://192.168.6.1:38151')
-  assert.deepEqual(view.github.routes, ['direct'])
+  assert.deepEqual(view.github.routes, ['http://192.168.6.1:38151'])
 })
 
 test('mutations are handlers and reads are resources, the two carrier shapes', () => {

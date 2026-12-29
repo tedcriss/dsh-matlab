@@ -30,12 +30,7 @@ function archiveFor(tag = TAGS.tag) {
 
 /**
  * A fake GitHub: `releases/latest` answers the tag, the archive URL answers the
- * bytes. `onRequest` may throw to fail one route.
- *
- * A one-byte range request is the route probe the download sends before it
- * picks a mirror, so it is tracked apart from the downloads: a route that
- * fails the body still answers the probe, and an assertion about "which routes
- * were tried for the archive" is about the bodies.
+ * bytes. `onRequest` may throw to fail the one selected route.
  */
 function fakeGithub(options = {}) {
   const requests = []
@@ -43,8 +38,8 @@ function fakeGithub(options = {}) {
   const fetchImpl = async (url, init) => {
     if (init?.headers?.range !== undefined) {
       probes.push(String(url))
-      // The probe is answered apart from the body download; the speed probe
-      // has its own tests in github.test.js.
+      // Kept so a caller that still sends a range request is answered; the
+      // download path no longer measures routes.
       return new Response('x', { status: 206 })
     }
     requests.push(String(url))
@@ -78,31 +73,26 @@ async function makeDataRoot(t) {
   return dir
 }
 
-test('installs the newest release archive through the accelerated routes', async t => {
+test('installs the newest release archive through the one configured prefix', async t => {
   const dataRoot = await makeDataRoot(t)
-  const github = fakeGithub({
-    onRequest: url => {
-      if (url.startsWith('https://gh-proxy.com/') && url.endsWith('.tar.gz')) throw new Error('proxy answered 502')
-    },
-  })
+  const github = fakeGithub()
 
   const installed = await installToolkit({
     kind: 'matlab',
     dataRoot,
-    routes: ['https://gh-proxy.com', null],
+    routes: ['https://gh-proxy.com'],
     fetchImpl: github.fetchImpl,
     log: () => {},
   })
 
   assert.equal(installed.tag, TAGS.tag)
-  assert.equal(installed.route, null)
+  assert.equal(installed.route, 'https://gh-proxy.com')
   assert.equal(installed.root, join(dataRoot, 'toolkits', 'matlab-agentic-toolkit'))
   assert.equal(await exists(join(installed.root, 'manifest.yaml')), true)
   // The top folder of the archive is stripped, so the catalog sits at the root.
   assert.equal(await exists(join(installed.root, 'skills-catalog', 'core', 'core-skill', 'SKILL.md')), true)
   assert.deepEqual(github.requests.filter(url => url.endsWith('.tar.gz')), [
     `https://gh-proxy.com/${releaseArchiveUrl(TOOLKIT_SOURCES.matlab.slug, TAGS.tag)}`,
-    releaseArchiveUrl(TOOLKIT_SOURCES.matlab.slug, TAGS.tag),
   ])
 })
 
@@ -129,7 +119,7 @@ test('reports an unknown release for a checkout the plugin did not install', asy
   assert.equal(await readToolkitRelease(root), undefined)
 })
 
-test('reports every route it tried when the archive cannot be fetched', async t => {
+test('reports the selected prefix failure and tries no other route', async t => {
   const dataRoot = await makeDataRoot(t)
   const github = fakeGithub({
     onRequest: url => {
@@ -140,19 +130,16 @@ test('reports every route it tried when the archive cannot be fetched', async t 
   const failure = await installToolkit({
     kind: 'matlab',
     dataRoot,
-    routes: ['https://gh-proxy.com', 'https://ghfast.top'],
+    routes: ['https://gh-proxy.com'],
     fetchImpl: github.fetchImpl,
     log: () => {},
   }).then(
     () => assert.fail('the install must fail when no route serves the archive'),
     cause => cause,
   )
-  // Both routes are named, in whichever order the speed probe ranked them (they
-  // answer the probe equally, so the measurement is a tie and the order is not a
-  // promise this test may depend on).
   assert.match(failure.message, /could not download MATLAB Agentic Toolkit MATK-2026\.11\.a: /u)
   assert.match(failure.message, /gh-proxy\.com: HTTP 502/u)
-  assert.match(failure.message, /ghfast\.top: HTTP 502/u)
+  assert.doesNotMatch(failure.message, /ghfast\.top/u)
   assert.equal(await exists(join(dataRoot, 'toolkits', 'matlab-agentic-toolkit')), false)
   assert.equal(await exists(join(dataRoot, 'toolkits', 'matlab-agentic-toolkit.incoming')), false)
 })
@@ -165,7 +152,7 @@ test('gives up when the budget is spent instead of trying every route', async t 
       kind: 'matlab',
       dataRoot,
       tag: TAGS.tag,
-      routes: ['https://gh-proxy.com', null],
+      routes: ['https://gh-proxy.com'],
       timeoutMs: 0,
       fetchImpl: async () => {
         contacted += 1
@@ -173,7 +160,7 @@ test('gives up when the budget is spent instead of trying every route', async t 
       },
       log: () => {},
     }),
-    /could not download MATLAB Agentic Toolkit MATK-2026\.11\.a: budget of 0 ms spent with 2 route\(s\) untried/u,
+    /could not download MATLAB Agentic Toolkit MATK-2026\.11\.a: budget of 0 ms spent with 1 route\(s\) untried/u,
   )
   assert.equal(contacted, 0)
 })
@@ -246,11 +233,11 @@ test('a failed update keeps the previous catalog and its files', async t => {
     () => updateToolkit({
       kind: 'matlab',
       dataRoot,
-      routes: ['https://gh-proxy.com', null],
+      routes: ['https://gh-proxy.com'],
       fetchImpl: github.fetchImpl,
       log: () => {},
     }),
-    /gh-proxy\.com: early EOF; direct: early EOF/u,
+    /gh-proxy\.com: early EOF/u,
   )
 
   assert.equal(await exists(join(destination, 'old.txt')), true)
