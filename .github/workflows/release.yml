@@ -195,9 +195,9 @@ jobs:
             package/bundle/linux-x64/bin/matlab-mcp-server \
             package/bundle/shared/toolkits/matlab-agentic-toolkit/.dsh-matlab-release.json \
             package/bundle/shared/toolkits/simulink-agentic-toolkit/.dsh-matlab-release.json; do
-            printf '%s\n' "$listing" | grep -qx "$required" || { echo "the archive is missing $required" >&2; exit 1; }
+            grep -qx "$required" <<< "$listing" || { echo "the archive is missing $required" >&2; exit 1; }
           done
-          if printf '%s\n' "$listing" | grep -Eq '^package/(assets|test|scripts)/'; then
+          if grep -Eq '^package/(assets|test|scripts)/' <<< "$listing"; then
             echo "the archive ships repository-only material" >&2
             exit 1
           fi
@@ -214,7 +214,7 @@ jobs:
           fi
           present=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
           for asset in $ASSETS; do
-            if printf '%s\n' "$present" | grep -qx "$asset"; then
+            if grep -qx "$asset" <<< "$present"; then
               echo "the release already carries $asset"
               continue
             fi
@@ -269,10 +269,10 @@ jobs:
           git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null
           digests=$(gh release view "v$VERSION" --json assets --jq '.assets[] | "\(.name) \(.digest)"')
           for asset in $ASSETS; do
-            printf '%s\n' "$digests" | grep -q "^$asset sha256:" || { echo "missing asset $asset" >&2; exit 1; }
+            grep -q "^$asset sha256:" <<< "$digests" || { echo "missing asset $asset" >&2; exit 1; }
           done
           # Both names must carry one digest: the store may install either.
-          if [ "$(printf '%s\n' "$digests" | awk '{print $2}' | sort -u | wc -l)" != "1" ]; then
+          if [ "$(awk '{print $2}' <<< "$digests" | sort -u | wc -l)" != "1" ]; then
             echo "the two assets were packed from different bytes" >&2
             exit 1
           fi
