@@ -510,6 +510,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 首次启动卡在下载、最后进了恢复助手 | 直连 GitHub 在国内可能很慢；先看日志里 `github: …` 一行用了哪条线路，再在 设置 → MATLAB → 下载 选择“前缀加速”（填写一个可用 HTTPS 前缀）或“使用代理”（见“首次下载”一节） |
 | 下载失败（企业代理） | DSH 启动器会把 `HTTPS_PROXY` 应用到 `fetch`；纯 Node 环境下需 `NODE_USE_ENV_PROXY=1`。也可手动下载二进制后设 `mcpServerPath` |
 | 日志出现 `checksum mismatch` 或 `incomplete download` | 当前下载方式返回的字节与 GitHub 公布的 `sha256` / 字节数不一致（缓存截断或被替换）。插件已删掉临时文件、拒绝安装，**不会自动换下一条线路**；请重试，仍失败时更换前缀 / 代理 / 下载方式。摘要经前缀或代理读取时日志会注明本次校验较弱 |
+| 更新时提示 `EPERM: operation not permitted, rename '…matlab-mcp-server.exe.download' -> '…matlab-mcp-server.exe'`，或 1.3.14 起提示 `… is still in use and could not be replaced` | 旧版在 Windows 上替换前没有停掉正在运行的 MCP 连接（`updateMcpServer` 漏传了 `beforeReplace`），旧进程仍打开着可执行文件，改名必然失败；随后还会去试另一个旧资产名并得到 404，把真正原因盖住了。1.3.14 起在完整下载并校验后先停掉本插件的 MCP 连接再替换；若仍有**其他 DSH 窗口**或残留的 `matlab-mcp-server.exe` 占用该文件，插件会明确报“文件仍在使用”并保留旧版本，关掉这些进程后重试即可。这个错误与下载方式、网络都无关，不必更换前缀 / 代理 |
 | 设置页保存报 `not volatile` / 400 | 只有 `.volatile()` 字段能从页面保存；其余字段请写进 `cordis.patch.yml` 后重启 |
 | 设置页保存 / 检查更新 / 安装依赖报 `HTTP 405` | 宿主进程还在运行升级前的 Host 代码（插件只在激活时载入）。重启 DSH 或重新加载插件即可；1.0.1 起写操作改走 carrier 的 `handler`，不再被框架的 GET/HEAD 规则拦下 |
 | 设置页保存报 409 | 另一个窗口先改过同一份配置：页面会自动重新载入，确认后重试 |

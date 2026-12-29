@@ -457,6 +457,7 @@ test('a swap the caller refuses keeps the installed binary', async t => {
   const payload = executableBytes('win32')
   const installed = join(dir, 'matlab-mcp-server.exe')
   await writeFile(installed, 'old binary')
+  const assets = []
 
   await assert.rejects(
     () => downloadMcpServer({
@@ -465,6 +466,7 @@ test('a swap the caller refuses keeps the installed binary', async t => {
       arch: 'x64',
       fetchImpl: async url => {
         if (isReleaseApi(url)) return apiAnswer(releaseBody('win32', payload))
+        assets.push(String(url))
         return new Response(payload, { status: 200 })
       },
       beforeReplace: async () => {
@@ -472,8 +474,17 @@ test('a swap the caller refuses keeps the installed binary', async t => {
       },
       log: () => {},
     }),
-    /the running server did not close/u,
+    (cause) => {
+      assert.match(cause.message, /could not install the MATLAB MCP Server binary for win32-x64/u)
+      assert.match(cause.message, /the running server did not close/u)
+      assert.match(cause.message, /No installed copy was replaced/u)
+      assert.doesNotMatch(cause.message, /Download it manually|download mode/u)
+      return true
+    },
   )
+  // The payload was already complete and verified; a second asset spelling is
+  // the same program facing the same local condition, not another chance.
+  assert.equal(assets.length, 1)
   assert.equal(await readFile(installed, 'utf8'), 'old binary')
   await assert.rejects(() => stat(`${installed}.download`), /ENOENT/u)
 })

@@ -1316,7 +1316,7 @@ test('the download action replaces only the artifact that is actually outdated',
   // is the server binary.
   await makeSimulinkToolkit(join(dataRoot, 'toolkits'))
   const webServer = recordingWebServer()
-  const { ctx } = fakeContext({ skills: {}, webServer })
+  const { ctx, disposed, mounts } = fakeContext({ skills: {}, webServer })
   const calls = []
   let requestedUpdate
 
@@ -1344,6 +1344,9 @@ test('the download action replaces only the artifact that is actually outdated',
       // the old file, and the old file is still there when the swap is offered.
       assert.equal(await exists(installedBinary), true, 'the installed binary must survive its own download')
       assert.equal(typeof options.beforeReplace, 'function', 'the swap must wait for the caller to close the old server')
+      // Run the swap boundary exactly as downloadMcpServer does: the mounted
+      // MCP connection has to be stopped before the file is replaced.
+      await options.beforeReplace()
       return { path: installedBinary, source: 'download', downloaded: true, route: null }
     },
   })
@@ -1362,6 +1365,12 @@ test('the download action replaces only the artifact that is actually outdated',
   assert.deepEqual(calls, ['update-server'])
   assert.equal(requestedUpdate.provisionTimeoutMs, 300_000)
   assert.equal(requestedUpdate.signal.aborted, false)
+  assert.deepEqual(disposed, ['fake-mcp-client'], 'the running MCP connection was stopped at the swap boundary')
+  assert.equal(
+    mounts.filter(mount => mount.module?.name === 'fake-mcp-client').length,
+    2,
+    'the connection is mounted again from the replaced binary',
+  )
   assert.equal(view.phase, 'ready')
   assert.equal(view.toolkitReleases[0].tag, 'MATK-2026.11.a')
   assert.equal(view.updates.server.current, 'v0.17.0')
