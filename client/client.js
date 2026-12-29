@@ -184,6 +184,16 @@ window.__ModuleLoader__.load({
         resetDone: 'MCP 连接已重置',
         resetFailed: '重置失败',
         resetHint: '会中断正在运行的 MATLAB 调用；新连接会在下次工具调用时启动 MATLAB。',
+        temporarilyDisable: '临时禁用',
+        enableForConversation: '启用',
+        sessionDisabledNotice: '已临时禁用此对话的 MATLAB 能力',
+        sessionEnabledNotice: '已重新启用此对话的 MATLAB 能力',
+        sessionToggleFailed: '更新 MATLAB 临时禁用状态失败',
+        sessionDisableHint: '仅在此对话尚未发送第一条消息时可更改；禁用后不会向该对话注入 MATLAB 技能、工具或说明。',
+        sessionDisableLocked: '对话已开始，不能更改 MATLAB 的临时禁用状态。',
+        sessionDisabledHint: '此对话的 MATLAB 能力已临时禁用；可在这里重新启用。',
+        sessionDisabledLockedHint: '此对话已临时禁用 MATLAB 能力，对话开始后不能重新启用。',
+        sessionUnavailable: '当前宿主不支持逐对话的 MATLAB 临时禁用',
         pluginUnavailable: '当前宿主没有插件管理页面',
         dismiss: '关闭',
       },
@@ -316,6 +326,16 @@ window.__ModuleLoader__.load({
         resetDone: 'The MCP connection was reset',
         resetFailed: 'Reset failed',
         resetHint: 'Interrupts running MATLAB calls; the new connection starts MATLAB on the next tool call.',
+        temporarilyDisable: 'Temporarily disable',
+        enableForConversation: 'Enable',
+        sessionDisabledNotice: 'MATLAB is temporarily disabled for this conversation',
+        sessionEnabledNotice: 'MATLAB is enabled again for this conversation',
+        sessionToggleFailed: 'Could not update the MATLAB temporary-disable state',
+        sessionDisableHint: 'Only available before this conversation sends its first message. While disabled, MATLAB skills, tools, and instructions are not injected into this conversation.',
+        sessionDisableLocked: 'This conversation has started, so its MATLAB temporary-disable state cannot change.',
+        sessionDisabledHint: 'MATLAB is temporarily disabled for this conversation; enable it here.',
+        sessionDisabledLockedHint: 'MATLAB is temporarily disabled for this conversation and cannot be re-enabled after the conversation starts.',
+        sessionUnavailable: 'This host does not support per-conversation MATLAB temporary disable',
         pluginUnavailable: 'This host has no plugin management page',
         dismiss: 'Dismiss',
       },
@@ -417,10 +437,14 @@ window.__ModuleLoader__.load({
       return new URL(relative, document.baseURI).pathname
     }
 
-    async function getJson(path) {
-      const response = await fetch(api(path), { cache: 'no-store' })
+    async function getJsonUrl(url) {
+      const response = await fetch(url, { cache: 'no-store' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       return await response.json()
+    }
+
+    async function getJson(path) {
+      return await getJsonUrl(api(path))
     }
 
     async function postJson(path, body) {
@@ -2256,6 +2280,8 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.mp-matlab-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}}
 .mp-matlab-trigger-icon{display:inline-flex;flex:none}
 .mp-matlab-trigger-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-matlab-trigger[data-disabled='true'] .mp-matlab-trigger-icon{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));filter:grayscale(1);opacity:.55}
+.mp-matlab-trigger[data-disabled='true'] .mp-matlab-trigger-label{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary))}
 .mp-matlab-trigger-chevron{display:inline-flex;flex:none;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));transition:transform 120ms ease}
 .mp-matlab-trigger[aria-expanded='true'] .mp-matlab-trigger-chevron{transform:rotate(180deg)}
 @container (max-width:560px){.mp-matlab-trigger-label{display:none}}
@@ -2322,9 +2348,34 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 8, cy: 4.8, r: 0.9, fill: 'currentColor' }))
     }
 
+    function SuspendIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true },
+        h('circle', { cx: 8, cy: 8, r: 5.5, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M4.4 4.4l7.2 7.2',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.3,
+          strokeLinecap: 'round',
+        }))
+    }
+
+    function ResumeIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true },
+        h('circle', { cx: 8, cy: 8, r: 5.5, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M5.2 8.2l1.9 1.9 3.8-4',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.3,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }))
+    }
+
     /** Rough menu height for placing it above the trigger without a first-paint jump. */
     const MENU_WIDTH = 224
-    const MENU_HEIGHT = 88
+    const MENU_HEIGHT = 122
 
     /**
      * The composer connection menu: reset the MATLAB MCP connection or open the
@@ -2336,13 +2387,23 @@ window.__ModuleLoader__.load({
      * descendants; its position is measured from the trigger each time it opens
      * and again on resize/scroll.
      */
-    function ComposerMenu({ t, openPlugin }) {
+    function ComposerMenu({ t, openPlugin, sessionId, useSession }) {
       const [open, setOpen] = useState(false)
       const [placement, setPlacement] = useState({ left: 0, top: 0, side: 'above' })
       const [busy, setBusy] = useState(false)
       const [notice, setNotice] = useState(null)
+      const [session, setSession] = useState(null)
       const trigger = useRef(null)
       const menu = useRef(null)
+      const sessionBlank = typeof useSession === 'function'
+        ? useSession(snapshot => snapshot?.blank === true
+          && snapshot?.promptAttempted !== true
+          && snapshot?.running !== true)
+        : undefined
+      const sessionState = session !== null && session.sessionId === sessionId ? session : null
+      const effectiveBlank = sessionBlank === true && sessionState?.blank !== false
+      const disabled = sessionState?.disabled === true
+      const locked = disabled && !effectiveBlank
 
       const place = useCallback(() => {
         const node = trigger.current
@@ -2358,13 +2419,14 @@ window.__ModuleLoader__.load({
 
       const close = useCallback(() => { setOpen(false) }, [])
       const toggle = useCallback(() => {
+        if (locked) return
         if (open) {
           setOpen(false)
           return
         }
         place()
         setOpen(true)
-      }, [open, place])
+      }, [open, place, locked])
 
       // Focus, outside click, Escape, arrow navigation, and keeping the panel
       // anchored while the page scrolls: all owned by this effect so closing the
@@ -2416,6 +2478,31 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [notice])
 
+      // Load this conversation's persisted decision whenever the selected
+      // Session changes; the menu is rendered once per Session surface, but a
+      // navigation can reuse the same slot instance for another sessionId.
+      useEffect(() => {
+        if (typeof sessionId !== 'string' || sessionId === '') {
+          setSession(null)
+          return undefined
+        }
+        let cancelled = false
+        setSession(null)
+        const url = `${api('/plugin/matlab/session')}?sessionId=${encodeURIComponent(sessionId)}`
+        getJsonUrl(url).then(value => {
+          if (!cancelled) setSession(value)
+        }, () => {
+          if (!cancelled) setSession(null)
+        })
+        return () => { cancelled = true }
+      }, [sessionId])
+
+      // A disabled conversation cannot open the menu once it has started; its
+      // trigger is disabled and an already-open menu closes in the same frame.
+      useEffect(() => {
+        if (locked) setOpen(false)
+      }, [locked])
+
       const announce = useCallback((tone, text) => {
         setNotice({ tone, text, nonce: Date.now() })
       }, [])
@@ -2444,11 +2531,43 @@ window.__ModuleLoader__.load({
         if (openPlugin?.() !== true) announce('error', t('pluginUnavailable'))
       }, [openPlugin, announce, t])
 
+      const toggleSession = useCallback(async () => {
+        if (busy || typeof sessionId !== 'string' || sessionId === ''
+          || sessionState === null || !effectiveBlank) return
+        setOpen(false)
+        setBusy(true)
+        const next = !disabled
+        try {
+          const outcome = await postJson('/plugin/matlab/session-toggle', { sessionId, disabled: next })
+          setSession(previous => ({ ...(previous ?? {}), ...outcome }))
+          announce('success', outcome?.disabled === true
+            ? t('sessionDisabledNotice')
+            : t('sessionEnabledNotice'))
+        } catch (cause) {
+          announce('error', `${t('sessionToggleFailed')}: ${cause instanceof Error ? cause.message : String(cause)}`)
+          // A refusal usually means the conversation started while the menu
+          // was open. Re-read so the icon and lock follow the Host's truth.
+          try {
+            const fresh = await getJsonUrl(`${api('/plugin/matlab/session')}?sessionId=${encodeURIComponent(sessionId)}`)
+            setSession(fresh)
+          } catch {
+            // Keep the last known state; the error notice already explains the action failed.
+          }
+        } finally {
+          setBusy(false)
+        }
+      }, [busy, sessionId, sessionState, effectiveBlank, disabled, announce, t])
+
       // `createPortal` is absent only in a non-browser host; the inline fallback
       // keeps the menu renderable there instead of throwing during a slot render.
       const display = node => (typeof createPortal === 'function' && typeof document !== 'undefined' && document.body !== undefined
         ? createPortal(node, document.body)
         : node)
+      const sessionToggleTitle = typeof sessionId !== 'string' || sessionId === ''
+        ? t('sessionUnavailable')
+        : !effectiveBlank
+          ? t('sessionDisableLocked')
+          : disabled ? t('sessionDisabledHint') : t('sessionDisableHint')
 
       return h(React.Fragment, null,
         h(ComposerStyles),
@@ -2459,8 +2578,11 @@ window.__ModuleLoader__.load({
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           'aria-label': t('connectionMenu'),
-          title: t('connectionHint'),
-          disabled: busy,
+          title: disabled
+            ? (effectiveBlank ? t('sessionDisabledHint') : t('sessionDisabledLockedHint'))
+            : t('connectionHint'),
+          disabled: busy || locked,
+          'data-disabled': disabled ? 'true' : 'false',
           onClick: toggle,
         },
         h('span', { className: 'mp-matlab-trigger-icon', 'aria-hidden': 'true' }, h(PluginIcon, { size: 16 })),
@@ -2475,6 +2597,18 @@ window.__ModuleLoader__.load({
             'data-placement': placement.side,
             style: { left: `${placement.left}px`, top: `${placement.top}px` },
           },
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            tabIndex: -1,
+            className: 'mp-matlab-item',
+            'data-action': 'toggle-session',
+            disabled: busy || !effectiveBlank || sessionState === null || typeof sessionId !== 'string',
+            title: sessionToggleTitle,
+            onClick: () => { void toggleSession() },
+          },
+          h('span', { className: 'mp-matlab-item-icon', 'aria-hidden': 'true' }, disabled ? h(ResumeIcon) : h(SuspendIcon)),
+          h('span', null, disabled ? t('enableForConversation') : t('temporarilyDisable'))),
           h('button', {
             type: 'button',
             role: 'menuitem',
@@ -2605,6 +2739,8 @@ window.__ModuleLoader__.load({
       }, ownerProps => h(ComposerMenu, {
         t: ownerProps?.t ?? t,
         openPlugin: ownerProps?.openPlugin,
+        sessionId: ownerProps?.sessionId,
+        useSession: ownerProps?.useSession,
       })))
     }
 

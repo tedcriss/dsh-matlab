@@ -305,6 +305,57 @@ test('serves state, progress, config, and provision routes', async () => {
   assert.equal(wrongMethod.headers.allow, 'POST')
 })
 
+test('reads and toggles one conversation’s temporary-disable state', async () => {
+  const settings = { update: async () => {}, describe: () => [{ ns: 'matlab-agentic', revision: 1 }] }
+  const { ctx, registered } = fakeContext({ settings, webServer: {} })
+  const calls = []
+  const state = fakeState({
+    ctx,
+    readSessionState: sessionId => sessionId === 's1'
+      ? { status: 200, payload: { ok: true, sessionId, disabled: true, blank: true, available: true, locked: false } }
+      : { status: 400, payload: { ok: false, error: 'sessionId is required' } },
+    setSessionDisabled: async (sessionId, disabled) => {
+      calls.push([sessionId, disabled])
+      return {
+        status: 200,
+        payload: { ok: true, sessionId, disabled, blank: true, available: true, locked: false },
+      }
+    },
+  })
+  mountPluginApi(state)
+  const read = registered.find(route => route.path === API_PATHS.session)
+  const write = registered.find(route => route.path === API_PATHS.sessionToggle)
+  assert.equal(typeof read.resource, 'function')
+  assert.equal(typeof write.handler, 'function')
+
+  const current = await read.resource(new Request('http://127.0.0.1/plugin/matlab/session?sessionId=s1'))
+  assert.equal(current.status, 200)
+  assert.deepEqual(await current.json(), {
+    ok: true, sessionId: 's1', disabled: true, blank: true, available: true, locked: false,
+  })
+
+  const missing = await read.resource(new Request('http://127.0.0.1/plugin/matlab/session'))
+  assert.equal(missing.status, 400)
+
+  const changed = await invoke(write, { body: JSON.stringify({ sessionId: 's1', disabled: false }) })
+  assert.equal(changed.status, 200)
+  assert.equal(changed.json.disabled, false)
+  assert.deepEqual(calls, [['s1', false]])
+})
+
+test('a host without the per-conversation manager answers 503 for its routes', async () => {
+  const settings = { update: async () => {}, describe: () => [{ ns: 'matlab-agentic', revision: 1 }] }
+  const { ctx, registered } = fakeContext({ settings, webServer: {} })
+  mountPluginApi(fakeState({ ctx }))
+  const read = await registered.find(route => route.path === API_PATHS.session)
+    .resource(new Request('http://127.0.0.1/plugin/matlab/session?sessionId=s1'))
+  assert.equal(read.status, 503)
+  const write = await invoke(registered.find(route => route.path === API_PATHS.sessionToggle), {
+    body: JSON.stringify({ sessionId: 's1', disabled: true }),
+  })
+  assert.equal(write.status, 503)
+})
+
 test('downloads the newest dependencies or deletes the local ones', async () => {
   const settings = { update: async () => {}, describe: () => [{ ns: 'matlab-agentic', revision: 1 }] }
   const { ctx, registered } = fakeContext({ settings, webServer: {} })

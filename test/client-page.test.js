@@ -31,6 +31,12 @@ const CLIENT_SOURCE = await readFile(join(dirname(fileURLToPath(import.meta.url)
 let factory
 globalThis.window = { __ModuleLoader__: { load: options => { factory = options.factory } } }
 globalThis.document = { baseURI: 'http://127.0.0.1/' }
+globalThis.window.innerWidth = 1024
+globalThis.window.innerHeight = 768
+globalThis.window.addEventListener = () => {}
+globalThis.window.removeEventListener = () => {}
+globalThis.document.addEventListener = () => {}
+globalThis.document.removeEventListener = () => {}
 vm.runInThisContext(CLIENT_SOURCE, { filename: 'client.js' })
 
 const Fragment = Symbol('Fragment')
@@ -369,6 +375,20 @@ async function openPage(options = {}) {
       const injected = typeof entry.spec.inject === 'function' ? entry.spec.inject() : {}
       return render(React.createElement(entry.component, injected))
     },
+    mountEntry: async (name, extraProps = {}) => {
+      const entry = registered.find(item => item.spec.name === name)
+      assert.ok(entry, `${name} must be registered`)
+      const injected = typeof entry.spec.inject === 'function' ? entry.spec.inject() : {}
+      const element = React.createElement(entry.component, { ...injected, ...extraProps })
+      let nodes = await settle(element)
+      return {
+        get nodes() { return nodes },
+        refresh: async () => {
+          nodes = await settle(element)
+          return nodes
+        },
+      }
+    },
   }
 }
 
@@ -387,6 +407,150 @@ test('the composer menu offers a connection reset and the plugin page', async ()
   const injected = entry.spec.inject()
   assert.equal(typeof injected.openPlugin, 'function')
   assert.equal(typeof injected.t, 'function')
+})
+
+/** Fetch fake for the composer's two per-session routes, recording every call. */
+function armSessionFetch(initial) {
+  let current = { ok: true, sessionId: 's1', blank: true, available: true, locked: false, ...initial }
+  const calls = []
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url)
+    const method = init.method ?? 'GET'
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ url: target, method, body })
+    if (target.includes('/plugin/matlab/session?')) {
+      return { ok: true, status: 200, json: async () => current }
+    }
+    if (target.endsWith('/plugin/matlab/session-toggle')) {
+      current = { ...current, disabled: body.disabled === true, locked: false }
+      return { ok: true, status: 200, json: async () => ({ ok: true, ...current }) }
+    }
+    if (target.endsWith('/plugin/matlab/reset')) {
+      return { ok: true, status: 200, json: async () => ({ reset: true }) }
+    }
+    return { ok: true, status: 200, json: async () => ({}) }
+  }
+  return { calls, current: () => current }
+}
+
+/** Mount the composer entry with a session snapshot the test can change. */
+async function mountComposer({ session, snapshot }) {
+  const page = await openPage()
+  const fetch = armSessionFetch(session)
+  const composer = await page.mountEntry('conversation.input.left', {
+    sessionId: 's1',
+    useSession: selector => selector(snapshot),
+  })
+  return { page, composer, fetch }
+}
+
+function triggerButton(nodes) {
+  return elements(nodes, 'button').find(node => node.props['aria-haspopup'] === 'menu')
+}
+
+function menuItems(nodes) {
+  return buttons(nodes).filter(entry => entry.node.props.role === 'menuitem')
+}
+
+test('a new conversation can temporarily disable and re-enable MATLAB from the menu', async () => {
+  const snapshot = { blank: true, promptAttempted: false, running: false }
+  const { composer, fetch } = await mountComposer({
+    session: { disabled: false, blank: true },
+    snapshot,
+  })
+
+  let trigger = triggerButton(composer.nodes)
+  assert.ok(trigger)
+  assert.equal(trigger.props['data-disabled'], 'false')
+  assert.equal(trigger.props.disabled, false)
+
+  trigger.props.onClick()
+  await composer.refresh()
+  let toggle = menuItems(composer.nodes).find(entry => entry.node.props['data-action'] === 'toggle-session')
+  assert.ok(toggle, 'the menu must offer the per-conversation toggle')
+  assert.equal(toggle.text, '临时禁用')
+  assert.equal(toggle.node.props.disabled, false)
+  assert.match(toggle.node.props.title, /尚未发送第一条消息/u)
+
+  toggle.node.props.onClick()
+  await composer.refresh()
+  trigger = triggerButton(composer.nodes)
+  assert.equal(trigger.props['data-disabled'], 'true', 'the MATLAB icon turns grey while disabled')
+  assert.equal(trigger.props.disabled, false, 'an unstarted conversation can still re-enable it')
+  assert.ok(elements(composer.nodes, 'div').some(node =>
+    String(node.props.className).includes('mp-matlab-notice')
+    && textOf(node).includes('已临时禁用此对话的 MATLAB 能力')))
+
+  trigger.props.onClick()
+  await composer.refresh()
+  toggle = menuItems(composer.nodes).find(entry => entry.node.props['data-action'] === 'toggle-session')
+  assert.equal(toggle.text, '启用')
+  toggle.node.props.onClick()
+  await composer.refresh()
+  assert.equal(triggerButton(composer.nodes).props['data-disabled'], 'false')
+
+  assert.deepEqual(fetch.calls.filter(call => call.method === 'POST').map(call => [call.url, call.body]), [
+    ['/plugin/matlab/session-toggle', { sessionId: 's1', disabled: true }],
+    ['/plugin/matlab/session-toggle', { sessionId: 's1', disabled: false }],
+  ])
+})
+
+test('a conversation loaded with MATLAB disabled shows grey and can re-enable before it starts', async () => {
+  const { composer } = await mountComposer({
+    session: { disabled: true, blank: true },
+    snapshot: { blank: true, promptAttempted: false, running: false },
+  })
+  const trigger = triggerButton(composer.nodes)
+  assert.equal(trigger.props['data-disabled'], 'true')
+  assert.equal(trigger.props.disabled, false)
+  trigger.props.onClick()
+  await composer.refresh()
+  const toggle = menuItems(composer.nodes).find(entry => entry.node.props['data-action'] === 'toggle-session')
+  assert.equal(toggle.text, '启用')
+})
+
+test('once a disabled conversation starts, its MATLAB menu is locked and grey', async () => {
+  const { composer } = await mountComposer({
+    session: { disabled: true, blank: false, locked: true },
+    snapshot: { blank: false, promptAttempted: true, running: false },
+  })
+  const trigger = triggerButton(composer.nodes)
+  assert.equal(trigger.props['data-disabled'], 'true')
+  assert.equal(trigger.props.disabled, true, 'a started disabled conversation cannot open the menu')
+  assert.equal(menuItems(composer.nodes).length, 0)
+})
+
+test('once a conversation starts, the menu stays available but the toggle is locked', async () => {
+  const { composer } = await mountComposer({
+    session: { disabled: false, blank: false },
+    snapshot: { blank: false, promptAttempted: true, running: true },
+  })
+  const trigger = triggerButton(composer.nodes)
+  assert.equal(trigger.props.disabled, false)
+  trigger.props.onClick()
+  await composer.refresh()
+  const items = menuItems(composer.nodes)
+  const toggle = items.find(entry => entry.node.props['data-action'] === 'toggle-session')
+  assert.equal(toggle.node.props.disabled, true)
+  assert.match(toggle.node.props.title, /对话已开始/u)
+  assert.ok(items.some(entry => entry.text === '重置 MCP 连接'))
+  assert.ok(items.some(entry => entry.text === '插件详情'))
+})
+
+test('an open menu closes when the first prompt locks a disabled conversation', async () => {
+  const snapshot = { blank: true, promptAttempted: false, running: false }
+  const { composer } = await mountComposer({
+    session: { disabled: true, blank: true },
+    snapshot,
+  })
+  triggerButton(composer.nodes).props.onClick()
+  await composer.refresh()
+  assert.equal(menuItems(composer.nodes).length, 3)
+  snapshot.blank = false
+  snapshot.promptAttempted = true
+  await composer.refresh()
+  assert.equal(triggerButton(composer.nodes).props.disabled, true)
+  assert.equal(menuItems(composer.nodes).length, 0)
 })
 
 test('the path examples follow the Host platform, not the browser', async () => {
