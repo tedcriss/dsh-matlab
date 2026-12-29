@@ -251,19 +251,19 @@ jobs:
         run: |
           set -euo pipefail
           name=$(node -p "require('./package.json').name")
-          # npm answers "being processed" for a minute or two after a publish —
-          # the first trusted-publisher publish took about 90 seconds — so the
-          # read is polled rather than tried once.
-          for attempt in $(seq 1 20); do
+          # npm answers "being processed" after a publish. A dependency bundle
+          # makes the tarball ~42 MB, and the registry may take much longer than
+          # the old few-minute window to expose it; poll for up to 15 minutes.
+          for attempt in $(seq 1 60); do
             if npm view "$name@$VERSION" version >/dev/null 2>&1; then
               echo "npm has $name@$VERSION"
               break
             fi
-            if [ "$attempt" = "20" ]; then
+            if [ "$attempt" = "60" ]; then
               echo "$name@$VERSION never appeared on npm" >&2
               exit 1
             fi
-            echo "npm is still processing $name@$VERSION (${attempt}/20)"
+            echo "npm is still processing $name@$VERSION (${attempt}/60)"
             sleep 15
           done
           git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null
