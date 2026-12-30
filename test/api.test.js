@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 
-import { API_PATHS, applyConfigPatch, mountPluginApi, progressView, stateView } from '../lib/api.js'
+import { API_PATHS, applyConfigPatch, mountPluginApi, progressView, stateView, updateNoticeView } from '../lib/api.js'
 
 /** A Node request carrying an optional JSON body, as the carrier's handler receives. */
 function nodeRequest({ method = 'POST', body, headers = {} } = {}) {
@@ -444,7 +444,7 @@ test('mutations are handlers and reads are resources, the two carrier shapes', (
   assert.equal(typeof byPath(API_PATHS.progress).resource, 'function')
   // The carrier answers any method but GET/HEAD with its own 405 before a
   // resource runs, so a POST route must be a handler or it can never be called.
-  for (const path of [API_PATHS.config, API_PATHS.provision, API_PATHS.update, API_PATHS.dependencies]) {
+  for (const path of [API_PATHS.config, API_PATHS.provision, API_PATHS.update, API_PATHS.dependencies, API_PATHS.updateNotice]) {
     assert.equal(typeof byPath(path).handler, 'function', `${path} must be a handler`)
     assert.equal(byPath(path).resource, undefined, `${path} must not be a resource`)
   }
@@ -686,6 +686,61 @@ test('a reset that cannot run reports the Host reason', async () => {
   assert.equal(result.status, 409)
   assert.equal(result.json.ok, false)
   assert.match(result.json.error, /download/u)
+})
+
+test('a pending automatic-update notice reaches the client through progress until its matching id is acknowledged', async () => {
+  const { ctx, registered } = fakeContext({ webServer: {} })
+  const state = fakeState({ ctx })
+  state.status.bundleSync = {
+    key: 'win32-x64',
+    installed: [],
+    updated: [{ artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' }],
+    skipped: [],
+    failed: [],
+  }
+  state.dependencyNotice = {
+    id: 'auto-update-1',
+    updatedAt: '2026-12-30T10:00:00.000Z',
+    items: [
+      { artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' },
+      { artifact: 'matlab-toolkit', from: null, to: 'MATK-2026.12.b' },
+    ],
+    acknowledged: false,
+  }
+  mountPluginApi(state)
+  const progressRoute = registered.find(entry => entry.path === API_PATHS.progress)
+  const ackRoute = registered.find(entry => entry.path === API_PATHS.updateNotice)
+
+  let progress = await (await progressRoute.resource(new Request(`http://127.0.0.1${API_PATHS.progress}`))).json()
+  assert.deepEqual(progress.autoUpdate, {
+    id: 'auto-update-1',
+    updatedAt: '2026-12-30T10:00:00.000Z',
+    items: [
+      { artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' },
+      { artifact: 'matlab-toolkit', from: null, to: 'MATK-2026.12.b' },
+    ],
+  })
+  assert.deepEqual(stateView(state).bundleSync, state.status.bundleSync)
+
+  const missingId = await invoke(ackRoute, { body: '{}' })
+  assert.equal(missingId.status, 400)
+  const stale = await invoke(ackRoute, { body: JSON.stringify({ id: 'older-notice' }) })
+  assert.equal(stale.status, 409)
+  assert.equal(stale.json.acknowledged, false)
+  assert.equal(state.dependencyNotice.acknowledged, false)
+
+  const accepted = await invoke(ackRoute, { body: JSON.stringify({ id: 'auto-update-1' }) })
+  assert.equal(accepted.status, 200)
+  assert.equal(accepted.json.acknowledged, true)
+  progress = await (await progressRoute.resource(new Request(`http://127.0.0.1${API_PATHS.progress}`))).json()
+  assert.equal(progress.autoUpdate, null)
+  assert.equal(state.dependencyNotice.acknowledged, true)
+
+  state.dependencyNotice = undefined
+  assert.equal(updateNoticeView(state), null)
+  const none = await invoke(ackRoute, { body: '{}' })
+  assert.equal(none.status, 200)
+  assert.equal(none.json.acknowledged, false)
 })
 
 test('a Host without the reset operation refuses it instead of answering ok', async () => {

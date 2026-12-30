@@ -202,6 +202,17 @@ export interface ActivationStatus {
   }[]
   /** Which published release each local catalog came from, when it is known. */
   readonly toolkitReleases?: readonly ToolkitRelease[]
+  /**
+   * Result of comparing the managed local dependencies with the copies bundled
+   * in the plugin package at this activation. Absent when no bundle applies.
+   */
+  readonly bundleSync?: {
+    readonly key: string
+    readonly installed: readonly string[]
+    readonly updated: readonly { readonly artifact: string; readonly from: string | null; readonly to: string }[]
+    readonly skipped: readonly string[]
+    readonly failed: readonly { readonly artifact: string; readonly error: string }[]
+  }
   readonly skills: readonly { readonly name: string; readonly toolkit: string; readonly path: string; readonly skills: number }[]
   readonly probe?: ProbeResult
   /**

@@ -201,6 +201,15 @@ function seams(binary) {
     installToolkit: async () => {
       throw new Error('installToolkit must not run when a toolkit exists')
     },
+    syncBundledDependencies: async () => ({
+      available: false,
+      key: null,
+      reason: 'no-bundle',
+      installed: [],
+      updated: [],
+      skipped: [],
+      failed: [],
+    }),
     readToolkitRelease: async () => undefined,
     latestToolkitRelease: async () => {
       throw new Error('latestToolkitRelease must not run without an explicit check')
@@ -1761,7 +1770,7 @@ test('a Cordis fiber task ties a background fetch to the plugin lifetime', async
   assert.equal(mounts.length, 0, 'an unloading fiber must not mount a child')
 })
 
-test('activation seeds the package bundle for the current platform before discovery', async t => {
+test('every activation synchronizes the package bundle for the current platform before discovery, even with autoProvision off', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   process.env.DSH_HOME = join(dir, 'dsh-home')
@@ -1769,11 +1778,12 @@ test('activation seeds the package bundle for the current platform before discov
   isolatedGithubEnv(t)
   const binary = await makeBinary(dir)
   const { ctx, mounts } = fakeContext()
+  const baseSeams = seams(binary)
   let seen
   let ensured = 0
 
-  const status = await activate(ctx, baseConfig({ autoProvision: true, provisionWaitMs: 1_000 }), {
-    ...seams(binary),
+  const status = await activate(ctx, baseConfig({ autoProvision: false, provisionWaitMs: 1_000 }), {
+    ...baseSeams,
     ensureMcpServer: async () => {
       ensured += 1
       throw new Error('the seeded server must be discovered before ensureMcpServer')
@@ -1781,7 +1791,7 @@ test('activation seeds the package bundle for the current platform before discov
     installToolkit: async () => {
       throw new Error('the seeded toolkits must be discovered before installToolkit')
     },
-    stageBundledDependencies: async options => {
+    syncBundledDependencies: async options => {
       seen = options
       await mkdir(join(options.dataRoot, 'bin'), { recursive: true })
       await writeFile(join(options.dataRoot, 'bin', binaryFileName(process.platform)), 'stub')
@@ -1790,23 +1800,93 @@ test('activation seeds the package bundle for the current platform before discov
       return {
         available: true,
         key: `${process.platform}-${process.arch}`,
-        reason: 'seeded',
-        seeded: true,
-        staged: ['server', 'matlab-toolkit', 'simulink-toolkit'],
+        reason: 'synchronized',
+        installed: ['server', 'matlab-toolkit', 'simulink-toolkit'],
+        updated: [],
         skipped: [],
+        failed: [],
       }
     },
   })
 
-  assert.deepEqual(seen, {
+  assert.deepEqual(
+    {
+      dataRoot: seen.dataRoot,
+      platform: seen.platform,
+      arch: seen.arch,
+      includeServer: seen.includeServer,
+      includeToolkits: seen.includeToolkits,
+    },
+    {
     dataRoot: join(dir, 'dsh-home', 'matlab'),
     platform: process.platform,
     arch: process.arch,
-    version: VERSION,
     includeServer: true,
     includeToolkits: true,
-  })
+    },
+  )
+  assert.equal(seen.serverVersion, baseSeams.serverVersion, 'the local version probe is passed through')
   assert.equal(status.phase, 'ready')
+  assert.deepEqual(status.bundleSync.installed, ['server', 'matlab-toolkit', 'simulink-toolkit'])
+  assert.deepEqual(status.bundleSync.updated, [])
   assert.equal(ensured, 0)
   assert.equal(mounts.length, 2, 'the seeded binary and both catalogs are mounted')
+})
+
+test('an automatic bundled update is exposed once through the progress route until acknowledged', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const webServer = recordingWebServer()
+  const { ctx } = fakeContext({ skills: {}, webServer })
+  const baseSeams = seams(binary)
+
+  const status = await activate(ctx, baseConfig({ autoProvision: false }), {
+    ...baseSeams,
+    syncBundledDependencies: async options => {
+      await mkdir(join(options.dataRoot, 'bin'), { recursive: true })
+      await writeFile(join(options.dataRoot, 'bin', binaryFileName(process.platform)), 'stub')
+      await makeToolkit(join(options.dataRoot, 'toolkits'))
+      await makeSimulinkToolkit(join(options.dataRoot, 'toolkits'))
+      return {
+        available: true,
+        key: `${process.platform}-${process.arch}`,
+        reason: 'synchronized',
+        installed: [],
+        updated: [
+          { artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' },
+          { artifact: 'matlab-toolkit', from: 'MATK-2026.11.a', to: 'MATK-2026.12.b' },
+        ],
+        skipped: ['simulink-toolkit'],
+        failed: [],
+      }
+    },
+  })
+
+  assert.equal(status.phase, 'ready')
+  assert.deepEqual(status.bundleSync.updated, [
+    { artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' },
+    { artifact: 'matlab-toolkit', from: 'MATK-2026.11.a', to: 'MATK-2026.12.b' },
+  ])
+  assert.equal(status.bundleSync.skipped.includes('simulink-toolkit'), true)
+  const progressRoute = webServer.registered.find(entry => entry.path === API_PATHS.progress)
+  const first = await (await progressRoute.resource(new Request(`http://127.0.0.1${API_PATHS.progress}`))).json()
+  assert.equal(first.autoUpdate.items.length, 2)
+  assert.deepEqual(first.autoUpdate.items[0], { artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' })
+  assert.equal(typeof first.autoUpdate.id, 'string')
+  assert.ok(first.autoUpdate.updatedAt.length > 0)
+
+  const ack = await postJson(
+    webServer.registered.find(entry => entry.path === API_PATHS.updateNotice),
+    { id: first.autoUpdate.id },
+  )
+  assert.equal(ack.status, 200)
+  assert.equal(ack.json.acknowledged, true)
+  const second = await (await progressRoute.resource(new Request(`http://127.0.0.1${API_PATHS.progress}`))).json()
+  assert.equal(second.autoUpdate, null)
+  // The diagnostic record remains after the toast was shown.
+  assert.equal(status.bundleSync.updated.length, 2)
 })

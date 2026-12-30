@@ -247,7 +247,7 @@ Cordis 的 `Fiber._execute` 会校验插件激活的**返回值**：函数算 di
 
 真正的替换必须**先停下在跑的那一半**：Windows 不允许替换被进程打开的可执行文件，技能监视器也不该看着目录在自己脚下被重写。工具包先解压到 `<install>.incoming`，**只有完整解压成功**才 `rm` 旧目录并 `rename` 就位（失败时 `.incoming` 被清掉）；二进制走“临时文件 + 原子改名”。更新失败时状态是 `failed` 并写明原因，插件随后用磁盘上的旧副本把技能与 MCP 桥重新挂回来（`recoverAfterFailedUpdate`），所以一次失败的更新不会把可用能力弄没。
 
-整条链路都没有后台轮询或自动更新：静默替换用户正在依赖的工具属于越权（§4.8 的“配置与页面分工”在这里同样适用——每一件影响运行中能力的事都应该由用户按下按钮）。
+联网更新链路没有后台轮询、也不会悄悄下载新版本：检查与下载最新 Release 仍只由用户触发。与之并列的是 §4.21 的**包内本地同步**：每次 DSH 启动只读取插件发布包里已经打包并校验过的副本，把受管本地依赖中较旧的那一项覆盖更新；不访问网络、不覆盖用户显式提供的 `mcpServerPath` / `toolkitRoots`，发生更新时在右下角明确提示。
 
 ### 4.13 让 MATLAB 显示 “DeepSeek”：一个只改一条消息的 stdio 桥
 
@@ -415,7 +415,7 @@ dsh: skipping profile bundle "dsh-matlab": Error: Plugin dsh-matlab@1.3.9 is inc
 
 刻意没跟进的 0.4 新能力：多目录 Workspace、会话全文搜索、辅助模型、Session/PTC 与 execution-host 接口都与“把 MathWorks 的 MCP 工具和技能挂进 DSH”无关；execution host 下 DSH 对未声明 `host` 的 MCP 工具本来就会在策略前报 `HOST_UNSUPPORTED`，插件不改写这个语义。也不把 `workingDirectory.get(session)` 换成新的 `host(session)`：后者是另一个执行主机上的目录，而 MATLAB MCP Server 是本机子进程，传过去只会给它一个它看不到的路径。
 
-### 4.21 发布包内置 Windows x64 / Linux x64 依赖
+### 4.21 发布包内置 Windows x64 / Linux x64 依赖，并在每次启动时自动对齐
 
 用户第一次安装插件后不应先遇到一次必须联网的三件依赖下载。发布流程因此在 GitHub Actions 的 `npm pack` **之前**把依赖放进同一个发布包；Windows x64 与 Linux x64 的安装开箱可用，其他平台（macOS、arm64 等）不打包，继续由插件在首次运行时下载。打包件不是不可变的第二套安装：它们被复制到普通的 `$DSH_HOME/matlab` 数据目录后，清空、检查更新、下载最新依赖都按原路径工作。
 
@@ -431,11 +431,19 @@ bundle/linux-x64/bin/matlab-mcp-server
 
 `manifest.json` 记录 `format`、包版本、平台清单、每个二进制的 tag / 大小 / `sha256`，以及两个工具包的 Release Tag 与文件数。实测本次 bundle 未压缩 105,502,700 字节，`npm pack` 后约 41.6 MB；workflow 会校验 `package/bundle/manifest.json`、两个平台二进制和两个 `.dsh-matlab-release.json` 均在包内，并把原有 512 KB 上限改成 200 MiB（旧上限只适用于无依赖的纯代码包）。`package.json` 的 `files` 增加 `bundle/**`，`.gitignore` 忽略生成目录；GitHub Release 的两个资产名和 npm 仍来自同一次 `npm pack`，字节相同。
 
-**运行时播种。** 新增 [lib/bundled.js](../lib/bundled.js)：`BUNDLED_PLATFORMS` 只有 `win32-x64` 与 `linux-x64`；`bundledPlatformKey()` 对其他平台/架构返回 `undefined`。`stageBundledDependencies()` 在 `activate()` 中、发现工具包与二进制之前调用（仅 `autoProvision: true`）：按包内的 `bundle/<platform-arch>` 与 `bundle/shared` 把缺失的 server 复制到 `<dataRoot>/bin`、缺失的两个工具包复制到 `<dataRoot>/toolkits`。所有复制先写同目录的 `.bundle-incoming-<pid>` 再原子改名；已存在的目标一律跳过，绝不覆盖用户下载的更新版本。若清单、源文件或复制损坏，激活只记 warning，继续走原来的缺失探测与网络下载。
+**运行时同步（每次激活）。** 新增 [lib/bundled.js](../lib/bundled.js)：`BUNDLED_PLATFORMS` 只有 `win32-x64` 与 `linux-x64`；`bundledPlatformKey()` 对其他平台/架构返回 `undefined`。`syncBundledDependencies()` 在 `activate()` 中、发现工具包与二进制之前 `await` 调用；它不再以 `autoProvision` 为条件（该开关只控制联网下载）。每次启动都对受管依赖做同一件事：
 
-**一次播种，之后是普通依赖。** 成功后在 `<dataRoot>/.matlab-bundle-seed.json` 写入 `{ version, platform }`；同一包版本再次激活不会重复播种，因此用户点“清空本地依赖”后，下一次启动不会静默把旧包内的文件搬回来（`autoProvision` 仍会像以前一样从网络补齐缺失，或用户手动“下载最新依赖”）。升级到新的插件版本时版本不匹配，可以再次补齐缺失文件，但仍不覆盖已有文件。播种日志写明 `prepared bundled MATLAB dependencies for <platform-arch> (…)`；`removeArtifacts()` 只删除 bin / toolkits，不删除 seed marker。
+1. **缺失则从包内安装**：按 `bundle/<platform-arch>` 与 `bundle/shared` 把 server 复制到 `<dataRoot>/bin`、把两个工具包复制到 `<dataRoot>/toolkits`。显式配置了 `mcpServerPath` 或 `toolkitRoots` 的那一侧完全不参与（`includeServer` / `includeToolkits` 为 false）。
+2. **本地较旧则覆盖更新**：MCP Server 执行本地二进制的 `--version`，用 semver 与 manifest 的 `platforms[key].server.tag` 比较；工具包读各自 `.dsh-matlab-release.json` 的 Tag，与 manifest 的 `toolkits[kind].tag` 按 `PREFIX-YYYY.MM.suffix` 的年、月、后缀排序（`a < b < … < z < aa`）。本地版本缺失、损坏或无法解析视为需要由包内副本修复；只有本地被证明等于或高于包内版本时才跳过，因此从设置页下载的更新版本、未来更高版本都不会被降级。旧一次性标记 `.matlab-bundle-seed.json` 被忽略，不再阻止比较。
+3. **完整副本校验后再替换**：server 先复制到同目录的 `.bundle-incoming-*`，按 manifest 的 SHA-256 校验复制结果，再重命名到目标（Windows 占用时做约 2 秒有界重试）；失败时旧二进制原样保留。工具包先检查源目录的 `.dsh-matlab-release.json` 与 manifest Tag 一致，再完整复制到 `.bundle-incoming-*`；替换时先把旧目录改名为 `.bundle-backup-*`，新目录就位后才删除备份，任何一步失败都会尝试恢复旧目录。并发启动的另一实例若已装上相同或更新版本，会以它为准丢弃本次暂存副本。
+4. **逐项容错并报告**：server / MATLAB / Simulink 各自独立处理，某一项校验、复制或改名失败只进入 `failed`，其余项继续；激活记 warning，不阻断发现、挂载和普通在线补齐。激活结果写入 `status.bundleSync = { key, installed, updated, skipped, failed }`。
+5. **自动更新提示**：`updated` 非空时，激活在本次进程状态里创建一条 `dependencyNotice`（随机 id、更新时间、变更的 artifact 与 from/to）。`GET /plugin/matlab/progress` 除进度字段外返回 `autoUpdate`；Client 在既有的 `shell.overlay` 右下角依赖 toast 中显示“依赖已自动更新”和各依赖版本变化。关闭或约 12 秒后，Client `POST /plugin/matlab/update-notice` 按 id 确认，本进程内后续轮询/刷新不再重复；`status.bundleSync` 仍保留诊断记录。仅首次安装（`installed`）不显示“已更新”提示。
 
-**未打包平台。** `darwin-x64`、`darwin-arm64`、`linux-arm64`、`win32-arm64` 等没有 `bundle/<key>` 或不在 `BUNDLED_PLATFORMS`：`stageBundledDependencies()` 返回 `unsupported-platform`，不创建 marker、不改动数据目录，激活继续使用既有的后台首次下载。Windows 与 Linux 的 x64 包内工具包相同，所以体积只有两份服务器二进制加一份共享 catalogs。
+激活中的本地同步会在发现与挂载之前完成，因此当前启动挂载的已经是新版本。包内同步不访问网络；若清单、源文件或复制损坏，激活只记 warning / `failed`，继续走原来的缺失探测与在线下载。
+
+**清空后的行为。** 旧的 `.matlab-bundle-seed.json` 一次性播种标记已废弃。用户清空本地依赖后，本次运行不再挂载这些依赖；下一次启动会按上述规则从发布包重新补齐（未打包平台或包内没有的产物则重新联网下载）。这取代了旧版“同一包版本清空后不再恢复”的行为，符合“每次启动积极保持本地版本不低于包内版本”的目标。
+
+**未打包平台。** `darwin-x64`、`darwin-arm64`、`linux-arm64`、`win32-arm64` 等没有 `bundle/<key>` 或不在 `BUNDLED_PLATFORMS`：`syncBundledDependencies()` 返回 `unsupported-platform`，不改动数据目录，也不产生自动更新提示，激活继续使用既有的后台首次下载。Windows 与 Linux 的 x64 包内工具包相同，所以体积只有两份服务器二进制加一份共享 catalogs。
 
 ## 5. 失败模式
 
@@ -445,6 +453,7 @@ bundle/linux-x64/bin/matlab-mcp-server
 | --- | --- | --- |
 | 发布时两个资产名被并发写入不同字节 | workflow 不覆盖已存在资产（无 `--clobber`），改由先写入者胜出 | 曾经发生一次（v1.2.16：115,858 / 116,144），改用单一发布者后不再有时序窗口 |
 | 找不到工具包 | `autoProvision` 为真则按 `kind` 安装缺失的最新 Release（`toolkitRoots` 非空时不动），否则告警继续 | 日志 + `status.toolkit` 缺一项；工具仍可用 |
+| 包内同步的某一项失败（校验不符、源缺失、文件被占用等） | 该项进入 `status.bundleSync.failed`，旧副本保留（或仍缺失），其余项继续同步；成功的自动更新仍会提示 | 日志 warning；下次启动重新比较；不阻断启动，缺失项按原探测/下载路径处理 |
 | `skillGroups` 里有未知组 | **激活失败**（配置错误自包含，尽早失败） | 报错里列出所有可用组名 |
 | 找不到 MATLAB | 告警继续，让 MCP 服务自己报错 | `status.matlab: undefined` + 服务 stderr |
 | 二进制缺失 | 后台下载；本次启动的工具稍后挂载 | 日志 `downloading …`；`status.phase: provisioning` → `ready` |
@@ -519,7 +528,7 @@ bundle/linux-x64/bin/matlab-mcp-server
     - **Windows（本机临时 DSH_HOME，先复制已有 4589 个文件 / 约 83 MB 的 `matlab` 目录）**：`--mode proxy --proxy http://192.168.6.1:38151` 返回 `clearedExisting: true`，重新下载 `matlab-mcp-server v0.18.0`（windows-x64，21,079,904 字节）、`MATK-2026.12.b`（1628 个文件，24 组）、`SATK-2026.12.c`（2132 个文件，15 组）。这次 GitHub API 经该代理返回 403，因此二进制 `verified: false`（版本仍由 `--version` 读到），但下载与安装完整通过。作为错误路径的实际演练，Windows 经 `gh-proxy.com` 的 prefix 尝试两次都在 20 秒响应头 / 30 秒无数据看门狗处失败（一次是工具包头超时，一次是收到 3,689,826 字节后停住），每次脚本都恢复了原安装；没有跨线路回退，说明“失败即报错并可恢复”与单路线约束同时成立。
     - 单元测试新增：`test/github.test.js`（三模式/唯一路线）、`test/options.test.js`（迁移与必填）、`test/download-hint.test.js`（中文建议）、`test/http.test.js`（directFetch 不经过全局 fetch）、`test/api.test.js`（errorHint/hint）、`test/client-page.test.js`（三段控、字段可见性、保存补丁、错误提示顺序）。
 
-15. **发布包内置平台依赖**（2026-12-29 实测）：`scripts/bundle-dependencies.mjs --out bundle --mode prefix --prefix https://gh-proxy.com` 在 Linux 上真实下载并校验了三件依赖，生成 105,502,700 字节的 `bundle/`（共享工具包 + 两个平台二进制；manifest 见 §4.21）。`npm pack` 产物 41,579,786 字节，仍包含 3802 个条目；旧的 512 KB 上限已改为 200 MiB。`stageBundledDependencies()` 对真实 bundle 在临时数据目录返回 `seeded: true`、`staged: ["server","matlab-toolkit","simulink-toolkit"]`，生成的 seed marker 版本与平台正确。单元测试（`test/bundled.test.js`、`test/activate.test.js` 新增用例）固定：只支持 win32-x64 / linux-x64；播种一次后清空不会被同版本重新恢复；已存在文件不会被覆盖；新插件版本可补齐缺失；缺失清单源文件会失败而不写 marker；未打包平台返回 `unsupported-platform` 且不写本地目录。`test/workflow.test.js` 固定 workflow 在 `npm pack` 前运行 bundle 脚本并校验两个平台二进制与共享工具包。**Linux 真机首启实测**：把生产 `web` profile 升级到 `dsh-matlab@1.3.12`（npm 包 41.6 MB）后，将原 `/home/dsh/.dsh/matlab` 移走再启动 `dsh.service`；服务为 active，20 秒内自动生成 `bin/matlab-mcp-server`、两个工具包与 `.matlab-bundle-seed.json`，工具包 Tag 分别为 `MATK-2026.12.b` / `SATK-2026.12.c`；最新服务器日志显示 `matlab-mcp-server v0.18.0`、`client-version: 1.3.12`、7 个工具 / 2 个资源，MCP 桥与服务器进程都在。
+15. **发布包内置平台依赖**（打包 2026-12-29 实测；运行时同步已于 2026-12-30 改为每次启动自动对齐）：`scripts/bundle-dependencies.mjs --out bundle --mode prefix --prefix https://gh-proxy.com` 在 Linux 上真实下载并校验了三件依赖，生成 105,502,700 字节的 `bundle/`（共享工具包 + 两个平台二进制；manifest 见 §4.21）。`npm pack` 产物 41,579,786 字节，仍包含 3802 个条目；旧的 512 KB 上限已改为 200 MiB。`test/workflow.test.js` 固定 workflow 在 `npm pack` 前运行 bundle 脚本并校验两个平台二进制与共享工具包。**Linux 真机首启实测（原一次性播种版本）**：把生产 `web` profile 升级到 `dsh-matlab@1.3.12`（npm 包 41.6 MB）后，将原 `/home/dsh/.dsh/matlab` 移走再启动 `dsh.service`；服务为 active，20 秒内自动生成 `bin/matlab-mcp-server`、两个工具包，工具包 Tag 分别为 `MATK-2026.12.b` / `SATK-2026.12.c`；最新服务器日志显示 `matlab-mcp-server v0.18.0`、`client-version: 1.3.12`、7 个工具 / 2 个资源，MCP 桥与服务器进程都在。一次性播种的旧行为与旧断言已由第 19 条取代。
 
 16. **逐对话临时禁用**（2026-12-29）：DSH 没有“按会话卸载某个全局插件”的公开接口，因此不拆 MCP 连接、不动磁盘依赖，而是在目标 Agent 的 scope 上装三道同名的标准注册：`agent.ctx.tools.restrict({ deny })` 隐藏本服务器按 `mcp__<serverName>__*` 注册的工具；Agent scope 内的同名技能 provider 用不可调用（`modelInvocable` / `userInvocable` 都为 false）的占位覆盖全局 MATLAB 技能；Agent scope 内同名 `mcp:<serverName>` 提示词段以空文本覆盖全局 MCP server instructions。`tools.guard()` 再拦住按需加载到 Agent 私有层的 MATLAB 工具，以及 `list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource` 中 `server` 为 MATLAB 的调用；其它 MCP 服务器（如 scansci）不受影响。子 Agent 沿 `origin: subagent` 的 `parentSession` 继承禁用，普通用户 fork 是新对话、默认启用。状态按 Session id 存在 `$DSH_HOME/matlab/session-toggles.json`，恢复对话仍生效；首次人类 `user/message`、`agent/inbox/spliced` 插入或 `turn/start` 任一出现即视为开始，Host 端拒绝更改并锁定菜单。Host 新增 `GET /plugin/matlab/session?sessionId=…` 与 `POST /plugin/matlab/session-toggle`，Client 在 `conversation.input.left` 菜单里显示临时禁用/启用项：未开始且禁用时图标变灰但仍可重新启用；已开始且禁用时触发按钮整体不可选；已开始且启用时仅该项不可选，重置与详情仍可用。验证：`test/session-toggle.test.js` 用真实 DSH 0.3.0-rc.3 的 `dsh-tools` / `dsh-skill` / `dsh-system-prompt`（Electron `RUN_AS_NODE` 从 `app.asar` 加载）确认三道 scope 屏蔽的确生效；又在运行中的 Desktop 0.3.0-rc.3 给当前已开始对话的 id 写入禁用状态并重载插件，`cordis_inspect` 的 Tool.listTools 中 `mcp__matlab__*` 从 7 个变为 0 个、`mcp__scansci__*` 保持 20 个，技能目录不再列 MATLAB 技能，MCP Server instructions 也消失；清掉状态并重载后全部恢复。共享的 `mcp-resource-servers` 提示词段当时仍会列出 MATLAB 名称；该限制已在下方 §4.23 修复。其三个共享资源工具保留给其它 MCP 服务器，MATLAB 入口由前述 guard 拒绝。
 
@@ -531,6 +540,11 @@ bundle/linux-x64/bin/matlab-mcp-server
     - **临时禁用**：在原有 `tools.restrict({deny})`、按需工具 guard、`mcp:<server>` 空文本、资源 server guard 之外，Agent scope 的占位 provider 改为按 `isMathWorksSkill` 隐藏该对话可见的全部 MathWorks 技能（含外部链接），不再复制真实描述；`mcp-resource-servers` 用 Agent scope 同名动态段替换，只列出 `mcpManager.list()` 中仍活动的其它服务器，读不到公开 manager 时宁可为空。`skill` guard 对隐藏名的消息与 identity 精确复用 `dsh-tool-skill` 对不存在名称的 `SkillError / SKILL_NOT_FOUND`。新增 `matlab:conversation-disabled` system prompt 段（`MCP_SERVERS` 后一位），明确这是整段对话的硬约束：不回答/规划/编写/审阅/调试/执行 MATLAB/Simulink 操作，不探测禁用接口；只告知用户新开已启用且未临时禁用的对话。非临时禁用的会话只遮蔽永久禁用名，不加该提示。
     - **框架边界**：`ctx.skills` 没有删除 provider 或按 scope 排除名称的 API，`dsh-tool-skill.excludedSkills` 是全局静态配置。保留同名占位是唯一不改 DSH 源码的标准方案，因此插件内部 `skills.list()` 仍可能读到这些**不可调用占位**的名称；模型/对话面不可见、不可加载。已开始对话被永久关闭时，下一步会发出去掉 MathWorks 条目的替换目录，旧日志的历史名称不重写；通用 shell 直接调主机 `matlab` 也不由本插件拦截（提示词只约束临时禁用会话的 MATLAB 操作）。
     - **验证**：`test/skill-guard.test.js` 固定外部链接识别、未启用名集合、占位/guard/销毁；`test/session-toggle.test.js` 固定永久名遮蔽不产生临时提示、隐藏集变化与临时切换；`test/activate.test.js` 固定双关闭零挂载、不要求缺失二进制、实时关闭卸载 MCP/锁 reset、显式 `extensionFiles` 例外。DSH 0.4.0-rc.1 + Linux（`web` profile 换成本地 1.3.14 开发副本）实测：临时禁用新对话的 47 个工具中无 `mcp__matlab__*`/MATLAB 技能，技能目录仅 5 个非 MathWorks 入口、资源服务器列表无 `matlab`，system prompt 含禁令；实际首轮与后续轮都拒绝 `disp(42)`/继续请求并引导新会话。实时把 MATLAB 也永久关闭后 MCP 进程消失；双关闭新对话目录从 104 项（其中 99 个外部 MathWorks）降为 5 项，工具 47 且无 MATLAB；先启用后开始对话再实时关闭，旧对话下一轮追加 5 项替换目录且工具从 54 降到 47、MATLAB 工具为 0；重新启用后 probe/7 个工具和 server 自动恢复。
+19. **每次启动自动对齐包内依赖，并在右下角提示**（2026-12-30，DSH 0.3.0-rc.3 / Windows）：
+    - 运行时：`activate()` 不再检查 `.matlab-bundle-seed.json`，也不再以 `autoProvision` 为条件；每次激活在发现和挂载之前调用 `syncBundledDependencies()`。MCP Server 按 `--version` 的 semver 比较；工具包按 `MATK/SATK-YYYY.MM.suffix` 的年月与后缀比较。只有本地可证明 `>=` 包内版本才跳过；缺失、较旧、损坏或版本无法识别的受管副本从包内安装/覆盖。比包内新的本地二进制与工具包保持原样。显式 `mcpServerPath` / `toolkitRoots` 不参与，未打包平台无操作。
+    - 完整性：server 的复制副本必须匹配 manifest 的 SHA-256；工具包源 marker 必须与 manifest Tag 一致。单件失败进入 `status.bundleSync.failed`，旧副本保留，其他件继续；所有暂存/备份在成功或失败后不留在数据目录。
+    - 通知：`updated` 非空时 Host 生成带唯一 id 的 `dependencyNotice`；`GET /plugin/matlab/progress` 增加 `autoUpdate`；`POST /plugin/matlab/update-notice` 按 id 确认，过期 id 返回 409。Client 复用标准 `shell.overlay` 槽与既有右下角 toast，显示“依赖已自动更新”及每项 `from → to`；关闭或 12 秒后确认，本进程内不重复。`status.bundleSync` 保留诊断记录；仅安装缺失件不弹“已更新”。
+    - 测试：`node --test` 共 294 项全部通过，其中 `test/bundled.test.js` 12 项覆盖首次安装、每次重检、旧版覆盖、新版不降级、版本无法识别时修复、checksum 失败保留旧件并继续其他件、工具包 marker 不一致保护、缺源容错、显式路径排除、未打包平台；`test/activate.test.js` 固定关闭 `autoProvision` 仍同步、同步在发现前执行、更新通知经 progress 暴露且确认后消失；`test/api.test.js` 固定 `autoUpdate` 与 id 校验；`test/client-page.test.js` 固定右下角提示内容、关闭后确认提交且不再渲染。界面排版与真实动画由浏览器侧后续观察。
 
 ## 9. 已知限制与后续方向
 
@@ -545,5 +559,5 @@ bundle/linux-x64/bin/matlab-mcp-server
 - **设置页的字段集合等于 volatile 集合**：想从页面改一个字段，就得把它标成 `.volatile()`，代价是该字段的变更不再走“重启插件”的默认语义，而由本插件自己重挂（§4.11）。这是有意的交换：页面要即时生效，就必须自己承担重挂的正确性，而重挂路径有测试覆盖；若将来某个字段需要“重启才生效”的语义，就别把它放进页面。
 - **进度对话框可以取消**（§4.18）：取消只中止这一次传输，删掉未完成的临时文件，已安装的版本与正在运行的连接都不动；关掉对话框仍然只是隐藏，后台继续。
 - **stdio 路径上多一个桥进程**（§4.13）：只改 initialize，其余透传；如果将来 DSH 的 MCP 客户端支持 `clientInfo.title`，这个桥应当直接删掉。
-- **更新只由用户触发**：没有后台轮询、没有自动更新（§4.12）。想“始终最新”的部署可以自己跑一次 HTTP 调用 `POST /plugin/matlab/dependencies`（`{"action":"download"}`），但插件不会替人决定；清空依赖同理，必须用户确认。
+- **联网更新仍只由用户触发**：没有后台轮询、不会自动检查或下载更新的 Release（§4.12）。想“始终最新”的部署可以自己跑一次 HTTP 调用 `POST /plugin/matlab/dependencies`（`{"action":"download"}`）。与联网无关的本地同步例外：每次 DSH 启动都会把受管依赖与发布包内已打包的副本比较，较旧则覆盖更新并提示（§4.21）；清空依赖仍必须用户确认，下一次启动才会重新从包内补齐。
 - **外部安装器不再参与能力加载**：`~/.matlab/agentic-toolkits` 与它的 `config.json` 都不再作为技能目录被读取（§4.4），所以安装器里选的 MATLAB 版本偏好不再影响 DSH；多版本共存时请显式设 `matlabRoot`。唯一的例外是禁用边界：`lib/skill-guard.js` 会识别 DSH 默认用户技能目录中指向 MathWorks `agentic-toolkits` 的链接，只为遮蔽其名称，不从外部安装加载技能。

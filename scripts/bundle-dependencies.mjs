@@ -10,9 +10,11 @@
  *   bundle/linux-x64/bin/matlab-mcp-server
  *
  * Toolkits are plain text catalogs and are shared by both platform entries; the
- * MCP Server binary is the platform-specific artifact. The runtime copies these
- * files into `$DSH_HOME/matlab` on first activation and then treats them as
- * ordinary local dependencies (so clear/download-latest still work normally).
+ * MCP Server binary is the platform-specific artifact. On EVERY activation the
+ * runtime compares `$DSH_HOME/matlab` with this bundle: missing copies are
+ * installed, older ones are replaced from the bundle, and equal or newer local
+ * copies are left untouched. The installed files are still ordinary local
+ * dependencies (so clear/download-latest work normally).
  *
  * This script is run by `.github/workflows/release.yml` before `npm pack`, and
  * can also be run by hand from a checkout:

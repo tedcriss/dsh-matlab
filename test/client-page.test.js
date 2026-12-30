@@ -166,6 +166,7 @@ function createRuntime() {
     for (const { slot, fn } of pending) {
       if (slot.run !== true) continue
       slot.run = false
+      if (typeof slot.cleanup === 'function') slot.cleanup()
       slot.cleanup = fn()
     }
     return nodes
@@ -189,7 +190,23 @@ function createRuntime() {
     throw new Error('the page never settled')
   }
 
-  return { React, render, settle }
+  /** Run every effect disposer so timers created by overlays do not outlive a test. */
+  function cleanup() {
+    for (const instance of instances.values()) {
+      for (const slot of instance.slots) {
+        if (typeof slot?.cleanup === 'function') {
+          try {
+            slot.cleanup()
+          } catch {
+            // A cleanup is best effort in this minimal runtime.
+          }
+          slot.cleanup = undefined
+        }
+      }
+    }
+  }
+
+  return { React, render, settle, cleanup }
 }
 
 /** Text content of one rendered node, joining the leaves with a space. */
@@ -327,14 +344,30 @@ async function openPage(options = {}) {
   const { payload } = pagePayload(options)
   if (options.statePatch !== undefined) Object.assign(payload, options.statePatch)
   if (options.configPatch !== undefined) Object.assign(payload.config, options.configPatch)
-  const { React, render, settle } = createRuntime()
+  const { React, render, settle, cleanup } = createRuntime()
   const posts = []
   let pagePayloadCurrent = payload
+  let pendingAutoUpdate = options.autoUpdate ?? null
   globalThis.fetch = async (url, init = {}) => {
-    if ((init.method ?? 'GET') === 'POST') {
-      posts.push({ url: String(url), body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined })
+    const address = String(url)
+    const method = init.method ?? 'GET'
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    if (method === 'POST') posts.push({ url: address, body })
+    let answer = { ok: true }
+    if (address.endsWith('/state')) {
+      answer = pagePayloadCurrent
+    } else if (address.endsWith('/progress')) {
+      answer = {
+        active: false,
+        stage: 'idle',
+        ...(options.progressPayload ?? {}),
+        autoUpdate: pendingAutoUpdate,
+      }
+    } else if (method === 'POST' && address.endsWith('/update-notice')) {
+      const acknowledged = pendingAutoUpdate !== null && pendingAutoUpdate.id === body?.id
+      if (acknowledged) pendingAutoUpdate = null
+      answer = { ok: true, acknowledged }
     }
-    const answer = String(url).endsWith('/state') ? pagePayloadCurrent : { ok: true }
     return { ok: true, status: 200, json: async () => answer }
   }
 
@@ -368,6 +401,7 @@ async function openPage(options = {}) {
     get rendered() { return rendered },
     posts,
     settle: async () => { rendered = await settle(element) },
+    cleanup,
     registered,
     renderSlot: name => {
       const entry = registered.find(item => item.spec.name === name)
@@ -808,4 +842,48 @@ test('the running download offers a cancel in the dependency section', async () 
   const posted = page.posts.filter(post => post.url.endsWith('/cancel'))
   assert.equal(posted.length, 1, 'the cancel must reach the Host, not only the page')
   assert.ok(textOf(page.rendered[0]).includes('下载已取消'), 'the page must confirm the request')
+})
+
+test('an automatic startup dependency update appears in the shell overlay until dismissed and is then acknowledged', async t => {
+  const page = await openPage({
+    autoUpdate: {
+      id: 'auto-update-1',
+      updatedAt: '2026-12-30T10:00:00.000Z',
+      items: [
+        { artifact: 'server', from: 'v0.17.0', to: 'v0.18.0' },
+        { artifact: 'matlab-toolkit', from: null, to: 'MATK-2026.12.b' },
+      ],
+    },
+  })
+  t.after(() => page.cleanup())
+  const registration = page.registered.find(entry => entry.spec.name === 'shell.overlay')
+  assert.equal(registration.spec.id, 'matlab-agentic.progress')
+
+  const mounted = await page.mountEntry('shell.overlay')
+  const toast = elements(mounted.nodes, 'div').find(node => node.props.className === 'mp-toast')
+  assert.ok(toast, 'the update must be rendered as a frame-wide toast')
+  assert.equal(toast.props['data-kind'], 'dependency-updated')
+  const text = textOf(toast).replace(/\s+/gu, ' ')
+  for (const expected of [
+    '依赖已自动更新',
+    '以下依赖已从插件内置版本自动更新',
+    'MCP Server',
+    'v0.17.0 → v0.18.0',
+    'MATLAB Agentic Toolkit',
+    '未知 → MATK-2026.12.b',
+  ]) {
+    assert.ok(text.includes(expected), `toast should include ${expected}`)
+  }
+  assert.equal(text.includes('Simulink Agentic Toolkit'), false, 'only dependencies that actually changed are listed')
+  assert.equal(elements([toast], 'li').length, 2)
+  assert.equal(page.posts.filter(post => post.url.endsWith('/update-notice')).length, 0, 'the notice stays until shown and dismissed')
+
+  const close = buttons(mounted.nodes).find(entry => entry.node.props['aria-label'] === '关闭')
+  assert.ok(close, 'the toast has its own close control')
+  close.node.props.onClick()
+  const after = await mounted.refresh()
+  assert.equal(elements(after, 'div').some(node => node.props.className === 'mp-toast'), false)
+  const acknowledgements = page.posts.filter(post => post.url.endsWith('/update-notice'))
+  assert.equal(acknowledgements.length, 1)
+  assert.deepEqual(acknowledgements[0].body, { id: 'auto-update-1' })
 })

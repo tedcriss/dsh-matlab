@@ -113,7 +113,7 @@ window.__ModuleLoader__.load({
         updateAvailable: '有可用更新',
         checkFailed: '检查失败',
         confirmRemoveTitle: '清空本地依赖？',
-        confirmRemoveBody: '将删除插件已下载的 MATLAB MCP Server 与 MATLAB / Simulink Agentic Toolkit（$DSH_HOME/matlab 下由本插件安装的文件），不会动你的 MATLAB 安装、mcpServerPath 或 toolkitRoots 指向的目录。删除后 MATLAB 工具与技能会不可用，需要重新下载。',
+        confirmRemoveBody: '将删除插件已下载的 MATLAB MCP Server 与 MATLAB / Simulink Agentic Toolkit（$DSH_HOME/matlab 下由本插件安装的文件），不会动你的 MATLAB 安装、mcpServerPath 或 toolkitRoots 指向的目录。删除后 MATLAB 工具与技能会不可用；下次启动 DSH 时会从插件内置副本或在线发布补齐。',
         cancel: '取消',
         confirmRemoveConfirm: '确认删除',
         matlabGroupsTitle: 'MATLAB 技能组',
@@ -173,6 +173,8 @@ window.__ModuleLoader__.load({
         progressRoute: '线路',
         progressHide: '后台继续',
         progressRetry: '重试',
+        autoUpdatedTitle: '依赖已自动更新',
+        autoUpdatedIntro: '以下依赖已从插件内置版本自动更新：',
         seconds: '秒',
         hostRestart: '宿主仍在运行旧版插件：技能开关暂按旧格式保存。重启 DSH 后，Simulink 技能组与两个工具包的更新检查才会生效。',
         hostRestartSwitches: '宿主仍是上一版插件：本次新增的“技能目录”监视开关与两个技能总开关需要重启 DSH 后才能保存。',
@@ -255,7 +257,7 @@ window.__ModuleLoader__.load({
         updateAvailable: 'Update available',
         checkFailed: 'Check failed',
         confirmRemoveTitle: 'Delete the local dependencies?',
-        confirmRemoveBody: 'This deletes the MATLAB MCP Server and the MATLAB and Simulink Agentic Toolkit copies this plugin downloaded under $DSH_HOME/matlab. Your MATLAB installation, mcpServerPath, and toolkitRoots folders are untouched. MATLAB tools and skills stop working until they are downloaded again.',
+        confirmRemoveBody: 'This deletes the MATLAB MCP Server and the MATLAB and Simulink Agentic Toolkit copies this plugin downloaded under $DSH_HOME/matlab. Your MATLAB installation, mcpServerPath, and toolkitRoots folders are untouched. MATLAB tools and skills stop working until they are restored from the plugin bundle or downloaded again at the next DSH start.',
         cancel: 'Cancel',
         confirmRemoveConfirm: 'Delete',
         matlabGroupsTitle: 'MATLAB skill groups',
@@ -315,6 +317,8 @@ window.__ModuleLoader__.load({
         progressRoute: 'Route',
         progressHide: 'Keep in background',
         progressRetry: 'Retry',
+        autoUpdatedTitle: 'Dependencies updated automatically',
+        autoUpdatedIntro: 'These dependencies were updated automatically from the versions bundled with the plugin:',
         seconds: 's',
         hostRestart: 'The host is still running the previous plugin release; switches are saved in the old format for now. Restart DSH to enable the Simulink groups and the per-toolkit update check.',
         hostRestartSwitches: 'The host is running the previous plugin release: the new shared watcher and the two catalog master switches take effect after a DSH restart.',
@@ -635,6 +639,10 @@ window.__ModuleLoader__.load({
 @keyframes mp-slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
 .mp-toast-meta{display:flex;justify-content:space-between;gap:8px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary)}
 .mp-toast-actions{display:flex;align-items:center;gap:8px}
+.mp-update-list{display:flex;flex-direction:column;gap:5px;margin:0;padding:0;list-style:none;font-size:12px;line-height:18px}
+.mp-update-item{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.mp-update-name{min-width:0;color:var(--dsw-alias-label-secondary)}
+.mp-update-version{flex:none;max-width:62%;text-align:end;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
 @media (prefers-reduced-motion:reduce){
 .mp-seg-indicator,.mp-seg-tab,.mp-switch-thumb{transition:none}
@@ -2055,14 +2063,22 @@ window.__ModuleLoader__.load({
         : null)
     }
 
-    /** The frame-wide progress toast, driven by the Host's progress record. */
+    /** How long the one-shot automatic-update toast stays before acknowledging itself. */
+    const AUTO_UPDATE_TOAST_MS = 12000
+
+    /**
+     * The frame-wide dependency toast: live download progress first, and the
+     * one-shot notice that dependencies were updated automatically at startup.
+     */
     function ProgressOverlay({ t }) {
       const [progress, setProgress] = useState(null)
       const [hidden, setHidden] = useState(false)
       const [stopping, setStopping] = useState(false)
+      const [notice, setNotice] = useState(null)
       // The toast reappears when a run starts or fails, not on every poll: a
       // reader who sent a fetch to the background keeps it there.
       const last = useRef({ run: null, stage: null })
+      const dismissedNotices = useRef(new Set())
 
       useEffect(() => {
         let alive = true
@@ -2080,6 +2096,12 @@ window.__ModuleLoader__.load({
             if (run !== null && run !== last.current.run) setHidden(false)
             if (next.stage === 'failed' && last.current.stage !== 'failed') setHidden(false)
             last.current = { run, stage: next.stage ?? null }
+            const incoming = next.autoUpdate ?? null
+            if (incoming !== null && typeof incoming.id === 'string' && !dismissedNotices.current.has(incoming.id)) {
+              // Persist locally so a later poll cannot drop a notice while it is
+              // on screen, even after this client acknowledges it on the Host.
+              setNotice(current => current === null ? incoming : current)
+            }
             setProgress(next)
           }
           timer = setTimeout(tick, next?.active === true ? 800 : 6000)
@@ -2097,12 +2119,60 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [progress])
 
-      if (progress === null || hidden) return null
-      const active = progress.active === true
-      const failed = progress.stage === 'failed'
-      const finished = progress.stage === 'done'
-      const cancelled = progress.stage === 'cancelled'
-      if (!active && !failed && !finished && !cancelled) return null
+      const active = progress !== null && progress.active === true
+      const failed = progress !== null && progress.stage === 'failed'
+      const finished = progress !== null && progress.stage === 'done'
+      const cancelled = progress !== null && progress.stage === 'cancelled'
+      const showProgress = progress !== null && !hidden && (active || failed || finished || cancelled)
+
+      const acknowledgeNotice = current => {
+        if (current === null) return
+        dismissedNotices.current.add(current.id)
+        setNotice(null)
+        // The toast is already shown locally; acknowledgement only prevents a
+        // later reload in this Host process from repeating it.
+        void postJson('/plugin/matlab/update-notice', { id: current.id }).catch(() => {})
+      }
+
+      useEffect(() => {
+        if (notice === null || showProgress) return undefined
+        const timer = setTimeout(() => {
+          dismissedNotices.current.add(notice.id)
+          setNotice(null)
+          void postJson('/plugin/matlab/update-notice', { id: notice.id }).catch(() => {})
+        }, AUTO_UPDATE_TOAST_MS)
+        return () => clearTimeout(timer)
+      }, [notice, showProgress])
+
+      if (!showProgress) {
+        if (notice === null) return null
+        const items = Array.isArray(notice.items) ? notice.items : []
+        return h('div', { className: 'mp-toast', 'data-kind': 'dependency-updated' },
+          h(Styles),
+          h('div', { className: 'mp-toast-head' },
+            h('span', null, t('autoUpdatedTitle')),
+            h('button', {
+              type: 'button',
+              className: 'mp-toast-close',
+              onClick: () => acknowledgeNotice(notice),
+              'aria-label': t('dismiss'),
+            }, '\u00d7')),
+          h('p', { className: 'mp-note', role: 'status' }, t('autoUpdatedIntro')),
+          h('ul', { className: 'mp-update-list' },
+            items.map((item, index) => {
+              const label = item.artifact === 'server'
+                ? t('serverTitle')
+                : item.artifact === 'matlab-toolkit'
+                  ? t('matlabToolkitLabel')
+                  : item.artifact === 'simulink-toolkit'
+                    ? t('simulinkToolkitLabel')
+                    : String(item.artifact)
+              return h('li', { className: 'mp-update-item', key: `${String(item.artifact)}-${String(index)}` },
+                h('span', { className: 'mp-update-name' }, label),
+                h('span', { className: 'mp-update-version' },
+                  `${item.from ?? t('unknownTag')} \u2192 ${item.to ?? t('unknownTag')}`))
+            })))
+      }
 
       const title = finished
         ? t('progressDone')

@@ -9,7 +9,7 @@
 
 插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。禁用边界也只使用 DSH 的 provider、Agent scope、system prompt 与 tool guard 扩展点。
 
-> **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时补齐 MathWorks MCP Server 与 MATLAB / Simulink Agentic Toolkit 最新 Release（Windows x64 / Linux x64 的发布包内置这些依赖，首次激活直接复制；其他平台下载；不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
+> **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时补齐缺失的 MathWorks MCP Server 与 MATLAB / Simulink Agentic Toolkit（Windows x64 / Linux x64 的发布包内置这些依赖；每次 DSH 启动都会在挂载前比较版本，发现本地较旧就自动用包内副本覆盖更新，已有更新版本则保留；其他平台或包内没有的产物在运行时下载；不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
 
 > 设计与取舍见 [DESIGN.md](DESIGN.md)。命令与字段速查见下文。商店提交材料（条目 YAML、PR 文案）见 [docs/STORE.md](docs/STORE.md)。
 
@@ -67,11 +67,11 @@ shareMATLABSession()   % 让 DSH 接管你正在用的 MATLAB 会话
 ## 安装
 
 商店里点“安装”即可。条目指向本仓库 Release 上的预构建包
-`https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz`，pnpm 只下载这一个约 40 MB 的 `.tgz`，不再克隆整个仓库、也不跑任何构建脚本。Windows x64 与 Linux x64 的发布包已经内置三个依赖（见下），安装后首次激活即可使用；其他平台仍会在首次运行时下载。市场装好后会把 `matlab-agentic` 这一行挂进当前 composition，**通常不需要重启 DSH**：刷新页面就能在 **设置 → MATLAB** 看到这一页，`mcp__matlab__*` 工具与技能同时可用。
+`https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-matlab.tgz`，pnpm 只下载这一个约 40 MB 的 `.tgz`，不再克隆整个仓库、也不跑任何构建脚本。Windows x64 与 Linux x64 的发布包已经内置三个依赖（见下），安装后首次激活即可使用；之后每次启动 DSH，激活流程都会在挂载前把较旧的受管本地副本自动更新到包内版本。其他平台仍会在首次运行时下载。市场装好后会把 `matlab-agentic` 这一行挂进当前 composition，**通常不需要重启 DSH**：刷新页面就能在 **设置 → MATLAB** 看到这一页，`mcp__matlab__*` 工具与技能同时可用。
 
 > 每个 Release 同时发布同一份字节的两个资产名：仓库同名的 `dsh-matlab.tgz`（新的商店地址）与历史沿用名 `dsh-plugin-matlab.tgz`（已上架条目仍在用的地址）。两者可互换，内容完全相同；旧名会保留到切换结束。
 
-> 什么情况下才需要重启：市场提示“热挂载失败，重启后生效”（宿主没有可热挂载的 `include` 插件），或这一行已被 profile 自己的 `cordis.patch.yml` 接管。Windows x64 / Linux x64 的发布包会在首次激活时把包内依赖复制到本地；未打包的平台仍在后台下载依赖，不挡住激活。激活本身只做本地发现与挂载。
+> 什么情况下才需要重启：市场提示“热挂载失败，重启后生效”（宿主没有可热挂载的 `include` 插件），或这一行已被 profile 自己的 `cordis.patch.yml` 接管。Windows x64 / Linux x64 的发布包会在启动时比较并复制包内依赖，这一步是本地文件操作，在发现与挂载之前完成；未打包的平台仍在后台下载依赖，不挡住激活。
 
 同一个版本也发布在 **npm** 上（包名与本仓库同名：`dsh-matlab`）：
 
@@ -97,7 +97,9 @@ pnpm add https://github.com/tedcriss/dsh-matlab/releases/latest/download/dsh-mat
 - `bundle/shared/toolkits/{matlab-agentic-toolkit,simulink-agentic-toolkit}`（两个工具包是纯文本，跨这两个平台共用）
 - `bundle/manifest.json`（版本、平台清单、digest 与工具包 Tag）
 
-首次激活会在 `autoProvision: true`（默认）时把包内缺失的依赖复制到 `$DSH_HOME/matlab`，之后它们就是普通本地依赖，**可以正常清空、检查更新、下载最新依赖**；已有文件不会被包内副本覆盖。包内播种每个插件版本只做一次（记录在 `.matlab-bundle-seed.json`），所以清空后不会在下次启动被旧包副本悄悄恢复；升级到新版本后新包会补齐缺失文件。**只打包 `win32-x64` 与 `linux-x64`**；macOS、arm64 等未打包平台继续走原有的首次运行下载路径。
+**每次启动自动对齐包内版本。** 激活时、发现并挂载工具包与 MCP 桥之前，插件会比较 `$DSH_HOME/matlab` 里的受管副本与 `bundle/manifest.json`：缺失的从包内安装；本地较旧、或版本无法读取的自动用包内副本覆盖更新；本地与包内相等或更新的保留不动，绝不降级。比较按单个产物进行——MCP Server 读 `--version` 按 semver 比较，工具包读 `.dsh-matlab-release.json` 按 `MATK-YYYY.MM.suffix` / `SATK-YYYY.MM.suffix` 的年月与后缀比较。这个本地同步不依赖 `autoProvision`（后者只控制联网下载），所以即使关闭自动下载，每次启动仍会积极保持本地版本不低于包内版本。显式设置的 `mcpServerPath` 与 `toolkitRoots` 属于用户，不参与覆盖。
+
+如果本次启动确实自动更新了至少一项，页面右下角的依赖提示会显示“依赖已自动更新”及各项的旧版本 → 新版本；关闭提示或约 12 秒后自动确认，本进程内刷新页面不会重复弹出。若某项更新失败（例如文件被占用或包内清单校验不一致），旧副本保留，其余产物照常同步，失败写入日志与 `status.bundleSync.failed`，不阻断启动。更新服务器使用完整副本 + 原子改名；更新工具包使用 `.bundle-incoming-*` 暂存目录与 `.bundle-backup-*` 备份，失败时恢复旧目录。旧的 `.matlab-bundle-seed.json` 一次性标记不再使用。清空本地依赖后，本次运行不保留旧能力；下次启动会按上述规则从发布包重新补齐（未打包平台则走在线下载）。**只打包 `win32-x64` 与 `linux-x64`**；macOS、arm64 等未打包平台继续走原有的首次运行下载路径。
 
 ### 从本地 checkout 安装（开发用）
 
@@ -157,7 +159,7 @@ pnpm add file:/path/to/dsh-matlab
 | `mcpServerPath` | 自动 | 指定 `matlab-mcp-server` 可执行文件；留空则发现或下载 |
 | `toolLoading` | `eager` | MCP 工具如何进入工具表：`eager` 全部注册（默认）；`on-demand` 只在提示词里列出工具名，模型用 `mcp__matlab__load_tools` 按需加载 |
 | `startupTimeoutMs` | `0` | 一次连接尝试（含工具发现）的预算；`0` 表示不设整体超时——`initializeMatlabOnStartup` 打开时首次拉起 MATLAB 可能很久 |
-| `autoProvision` | `true` | 缺失时自动补齐：Windows x64 / Linux x64 的发布包内已有依赖，首次激活直接从包内复制；其他平台下载二进制并安装 MATLAB 与 Simulink 工具包的最新 Release（每种工具包分别判断缺不缺） |
+| `autoProvision` | `true` | 控制网络下载：缺失的产物在运行时补齐（其他平台下载二进制并安装 MATLAB 与 Simulink 工具包的最新 Release，每种分别判断缺不缺）。Windows x64 / Linux x64 每次启动对包内依赖的本地版本比较与覆盖更新独立执行，不受此开关关闭影响 |
 | `downloadMode` | `direct` | 下载方式，只有三种：`direct` 直连、`prefix` 前缀加速、`proxy` 使用代理。每种方式只使用自己的那一条路线，失败直接报错，不会自动回退或换线 |
 | `githubProxy` | 空 | `prefix` 模式使用的一个 HTTPS 加速前缀，例如 `https://gh-proxy.com`；`prefix` 模式**必填**。旧版逗号分隔的多前缀只保留第一个可用项 |
 | `proxyUrl` | 空 | `proxy` 模式使用的代理地址：`http://主机:端口`、`https://主机:端口` 或 `socks5://主机:端口`，可带 `用户名:密码@`；`proxy` 模式**必填**，留空或格式不对会直接激活失败 |
@@ -190,7 +192,7 @@ pnpm add file:/path/to/dsh-matlab
 
 ### 为什么没有“安装完成时”就下载
 
-DSH 在插件第一次被加载之前不会运行它的任何代码，所以“安装完成钩子”在这个框架里不存在：`pnpm add` 只是把包装进 profile，进程里还没有这个插件可以监听事件。最早能检查依赖的时机是**首次激活**——安装后的第一次启动；Windows x64 / Linux x64 的发布包在这一刻直接把包内依赖复制到本地，无需联网；未打包的平台或清空本地依赖后的重新获取才会在后台开始下载并弹出进度对话框，启动本身不被阻塞。
+DSH 在插件第一次被加载之前不会运行它的任何代码，所以“安装完成钩子”在这个框架里不存在：`pnpm add` 只是把包装进 profile，进程里还没有这个插件可以监听事件。插件的 `apply`（激活）本身就是框架提供的启动扩展点：**首次激活以及此后每次 DSH 启动**，Windows x64 / Linux x64 都会在发现与挂载之前完成一次本地版本比较与覆盖更新，无需联网；未打包的平台或清空本地依赖后的重新获取才会在后台开始下载并弹出进度对话框，启动本身不被阻塞。本地比较与覆盖在激活阶段 `await` 完成，因此本次启动挂载的就是同步后的副本。
 
 ### 依赖：检查、下载（只换有更新的）、取消、清空
 
@@ -201,13 +203,13 @@ DSH 在插件第一次被加载之前不会运行它的任何代码，所以“�
 1. **检查更新**（只读几次很小的探测，不下载）：三个模块都看 GitHub 的 `releases/latest`；某条线路拒绝或限流 API 时，退到发布页本身（页面 `og:url` 里的 tag 就是 `releases/latest` 指向的那个）。MATLAB MCP Server 的版本还可以由 jsDelivr 的包索引回答——它不依赖 GitHub API，是 `api.github.com` 与发布页都不可达时的最后一条元数据退路。每次探测都走当前下载方式的那一条路线（直连、唯一前缀或代理）；没有跨线路回退，jsDelivr 只作为元数据的最后退路。
 2. **下载最新依赖**：只有在“**本地缺失**（任一产物没装）”或“**检查后发现官方 Tag 与本地不同**”时才可点击。点击后它**先做一次检查，再只动真正需要动的产物**：缺失的安装，Tag 不同的替换，**已经是最新的既不下也不再重写**（不重启那一半连接）。全程“**先下载，后替换**”：工具包先解压到 `*.incoming`、二进制先写成 `*.download` 并边写边算 SHA-256 与 GitHub 公布的 Release 资产摘要核对，**只有完整且校验通过之后**才停掉正在运行的 MCP 桥 / 技能目录，然后删旧、就位。所以下载失败或取消时，磁盘上的旧版本原封不动，连接也还在。全部都已是最新时按钮不会发请求，页面直接提示“已是最新”。
 3. **取消下载**（只在下载进行中出现，依赖节与右下角进度对话框各有一个）：中止当前这次传输，**删除未下载完成的临时文件**（`*.incoming` 与 `*.download`），不替换、不删除任何已安装的版本；状态回到 `ready`，已挂载的 MATLAB 工具与技能不受影响。取消是“这次不装了”，不是失败：下次点下载仍然从检查开始。
-4. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后 MATLAB 工具与技能不可用，需要重新下载。
+4. **清空本地依赖**：删除插件自己安装的 MCP Server 与 Agentic Toolkit（`$DSH_HOME/matlab` 下的副本），**点击后弹出二次确认**，确认才真正删除。删除只动插件自己的文件：你的 MATLAB 安装、`mcpServerPath`、`toolkitRoots` 指向的目录都不会被碰。删除后本次运行不再提供这些依赖；下次启动 DSH 时会按启动同步规则从发布包补齐，未内置的平台则重新下载。
 
-工具包的版本就是它自己的 Release Tag（MATLAB 是 `MATK-…`，Simulink 是 `SATK-…`），记录在各自安装目录里的 `.dsh-matlab-release.json`，所以“有更新”是 Tag 不相等，而不是“远端 HEAD 变了”。用 `toolkitRoots` 指向的工具包不会被比较、也不会被替换或删除：那是用户的目录，不是插件的安装。MCP Server 是 semver 比较（`v0.16.0 < v0.17.0`），不会因为镜像晚同步而“降级”。
+工具包的版本就是它自己的 Release Tag（MATLAB 是 `MATK-…`，Simulink 是 `SATK-…`），记录在各自安装目录里的 `.dsh-matlab-release.json`。设置页的在线“检查更新”仍按官方最新 Tag 是否不同判断；启动时与包内副本比较则按年月与后缀排序，只更新明确更旧或无法识别版本的本地副本，不降级更新的本地安装。用 `toolkitRoots` 指向的工具包不会被比较、也不会被替换或删除：那是用户的目录，不是插件的安装。MCP Server 是 semver 比较（`v0.16.0 < v0.17.0`），不会因为镜像晚同步而“降级”。
 
 ## 首次下载：三种下载方式
 
-在**未内置依赖的平台**（不是 `win32-x64` / `linux-x64`），或用户清空本地依赖后再次获取时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（约 20 MB）与两个 Agentic Toolkit 的最新 Release 源码包（各几 MB，约 1400～1600 个文件）。这些在国内直连可能很慢，所以下载放在**后台**：激活只发现本地已有产物（毫秒级返回），缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。Windows x64 / Linux x64 的发布包已经把这三个依赖放在 `bundle/`，首次激活只做本地复制。比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败，因此首次准备不占启动预算。想“启动即等到准备好”可调 `provisionWaitMs`，但请留在 60 秒以内。
+在**未内置依赖的平台**（不是 `win32-x64` / `linux-x64`），或用户清空本地依赖后再次获取时，插件要从 GitHub 取三样东西：MATLAB MCP Server 的 Release 资产（约 20 MB）与两个 Agentic Toolkit 的最新 Release 源码包（各几 MB，约 1400～1600 个文件）。这些在国内直连可能很慢，所以联网下载放在**后台**：激活只发现本地已有产物，缺失的部分在后台下载，完成后自动挂载技能与 MCP 桥，启动不再等网络。Windows x64 / Linux x64 的发布包已经把这三个依赖放在 `bundle/`，每次激活都在挂载前做本地版本比较与复制更新，不联网。比“快”更硬的要求是**不能占用启动**：DSH Desktop 在宿主机 60 秒内没启动完成时会直接判失败，因此首次网络准备不占启动预算；包内本地同步只复制校验过的本地文件，同样很快完成。想“启动即等到在线准备也完成”可调 `provisionWaitMs`，但请留在 60 秒以内。
 
 **设置 → MATLAB → 下载**的**最上方**是一个三段控，只有三种下载方式：
 
@@ -489,7 +491,7 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | Simulink 技能与 `tools/tools.json` 工具扩展 | ✅ 自动安装 Simulink 工具包，并把它的 `mcp-server-extensions` 一起传给同一个 MCP Server | 离线/内网：手动解压后设 `toolkitRoots`（插件只从自己的目录读，不碰安装器那份） |
 | 记住你在安装器里选的 MATLAB 版本 | ⚠️ 不读安装器记录，按 环境变量 → PATH → 注册表 → 最新安装目录 发现 | 多版本共存时显式设 `matlabRoot` |
 | 遥测默认关闭 | ✅ 默认关闭（`disableTelemetry: true`） | 需要时在设置页取消勾选，或设 `disableTelemetry: false` |
-| 依赖管理 | ✅ 设置页一张卡片：检查更新 / 下载最新依赖 / 清空本地依赖（按 Release Tag 比较，两侧都显示 Tag） | — |
+| 依赖管理 | ✅ 启动时自动对齐包内版本（较低则覆盖更新并弹窗提示，不降级）；设置页一张卡片：检查更新 / 下载最新依赖 / 清空本地依赖（按 Release Tag 比较，两侧都显示 Tag） | — |
 | 二次启动 | ✅ 复用已下载的二进制与工具包，不再联网（实测 0 次下载） | — |
 
 结论：**MCP 工具与两套技能都能完全靠插件跑通，技能默认全量挂载（MATLAB 24 组 / 158 个 + Simulink 15 组 / 56 个）**；只有“接管当前 MATLAB 会话”仍然需要额外一步手动操作。
@@ -503,8 +505,8 @@ curl http://127.0.0.1:<port>/plugin/matlab/status
 | 没有 `mcp__matlab__*` 工具 | profile 未组合 `dsh-mcp-client`，或 `serverName` 与他人冲突（同名实例互斥） |
 | 技能目录里没有 MATLAB / Simulink 技能 | 对应的工具包没找到；在 设置 → MATLAB 的“依赖”卡片点“下载最新依赖”，或设 `toolkitRoots` |
 | 首次启动没有 `mcp__matlab__*` 工具、`status.phase` 是 `provisioning` | Windows x64 / Linux x64 首次激活应直接从包内复制依赖；若出现 `provisioning`，通常是未打包平台或本地依赖已被清空，准备在后台进行，约 1～2 分钟后自动挂载；看日志里 `downloading …` / `extracted …` 的进度。想启动即等到完成可设 `provisionWaitMs`（≤60 秒） |
-| 设置页“依赖”里本地 Tag 显示“未知” | 该工具包不是本插件装的（旧版本 `git clone` 的副本，或 `toolkitRoots` 指向的目录），没有记录 Release Tag；前者点一次“下载最新依赖”就会换成带 Tag 的官方发布包 |
-| 误点了“清空本地依赖” | 删除前必须再确认一次；确认后三个产物从 `$DSH_HOME/matlab` 移除，点“下载最新依赖”即可重新装回（`mcpServerPath` / `toolkitRoots` 指向的目录从未被删除） |
+| 设置页“依赖”里本地 Tag 显示“未知” | 该工具包不是本插件装的（旧版本 `git clone` 的副本，或 `toolkitRoots` 指向的目录），没有记录 Release Tag。下一版插件的受管副本会在启动同步时替换成带 Tag 的包内版本；`toolkitRoots` 指向的目录不会被碰，点一次“下载最新依赖”可换成官方发布包 |
+| 误点了“清空本地依赖” | 删除前必须再确认一次；确认后三个产物从 `$DSH_HOME/matlab` 移除，本次运行不再提供；下次启动会重新从发布包补齐（未内置的平台会重新下载），也可立刻点“下载最新依赖”（`mcpServerPath` / `toolkitRoots` 指向的目录从未被删除） |
 | Windows 下 MATLAB 起不来且无日志 | MATLAB 需要 `WINDIR`；插件已显式透传，若仍失败请检查启动器环境 |
 | Linux 上 `status.matlab.root` 变成 `/usr/local` 这类目录 | 1.2.14 起已修：`PATH` 上的 `matlab` 是软链时先解析真实路径，并要求该目录同时有 `bin/` 与 `toolbox/`，否则继续找 `/usr/local/MATLAB`、`/opt/MATLAB`。旧版本可显式设 `matlabRoot` |
 | Linux 服务器上 MATLAB 工具调用卡住或很慢 | 确认 `displayMode` 是 `nodesktop`（Linux 默认值）。`desktop` 会要求 MATLAB 开一个服务器上没有的窗口；旧版本默认就是 `desktop`，可显式改成 `nodesktop` |
