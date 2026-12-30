@@ -856,7 +856,7 @@ test('a catalog switched off mounts no group but leaves the other one alone', as
   assert.ok(view.selectedGroups.includes('simulink:sm-core'))
 })
 
-test('switching both catalogs off leaves the MCP tools mounted', async t => {
+test('switching both catalogs off keeps only explicitly configured extension files mounted', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   process.env.DSH_HOME = join(dir, 'dsh-home')
@@ -886,6 +886,92 @@ test('switching both catalogs off leaves the MCP tools mounted', async t => {
     mounts[0].config.args.filter(argument => String(argument).startsWith('--extension-file=')),
     [`--extension-file=${join(dir, 'user-tools.json')}`],
   )
+})
+
+test('switching both catalogs off without extra extension files mounts no MATLAB capability', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const matlabToolkit = await makeToolkit(dir)
+  const simulinkToolkit = await makeSimulinkToolkit(dir)
+  const { ctx, mounts } = fakeContext()
+
+  const status = await activate(ctx, baseConfig({
+    toolkitRoots: [matlabToolkit, simulinkToolkit],
+    mcpServerPath: binary,
+    disableMatlabSkills: true,
+    disableSimulinkSkills: true,
+  }), seams(binary))
+
+  assert.equal(status.phase, 'ready')
+  assert.deepEqual(status.skills, [])
+  assert.deepEqual(mounts, [], 'neither skills nor any MCP client may be mounted')
+  assert.equal(status.probe, undefined)
+})
+
+test('a permanently disabled plugin does not require an MCP binary at activation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const matlabToolkit = await makeToolkit(dir)
+  const { ctx, mounts } = fakeContext()
+
+  const status = await activate(ctx, baseConfig({
+    toolkitRoots: [matlabToolkit],
+    autoProvision: false,
+    disableMatlabSkills: true,
+    disableSimulinkSkills: true,
+  }), seams(join(dir, 'missing-binary')))
+
+  assert.equal(status.phase, 'ready')
+  assert.deepEqual(mounts, [])
+})
+
+test('permanently disabling both catalogs live unmounts the MCP client and locks reset', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const matlabToolkit = await makeToolkit(dir)
+  const webServer = recordingWebServer()
+  const { ctx, mounts, listeners, disposed } = fakeContext({ skills: {}, webServer })
+  let disableMatlabSkills = false
+  let disableSimulinkSkills = false
+  const config = baseConfig({
+    toolkitRoots: [matlabToolkit],
+    mcpServerPath: binary,
+    disableMatlabSkills: { get: () => disableMatlabSkills },
+    disableSimulinkSkills: { get: () => disableSimulinkSkills },
+  })
+
+  const status = await activate(ctx, config, seams(binary))
+  assert.equal(mounts.length, 2)
+  assert.equal(mounts[1].config.transport, 'stdio')
+
+  disableMatlabSkills = true
+  disableSimulinkSkills = true
+  const listener = listeners.find(entry => entry.name === 'loader/volatile-update')
+  listener.callback([['disableMatlabSkills'], ['disableSimulinkSkills']])
+  await new Promise(resolve => setTimeout(resolve, 400))
+
+  assert.ok(disposed.includes('fake-mcp-client'), 'the live MCP client is disposed on permanent disable')
+  assert.equal(mounts.filter(entry => entry.config?.transport === 'stdio').length, 1,
+    'no new MCP client is mounted while both catalogs are off')
+  assert.equal(status.probe, undefined)
+  assert.equal(status.phase, 'ready')
+
+  const reset = webServer.registered.find(entry => entry.path === API_PATHS.reset)
+  const response = await postJson(reset, {})
+  assert.equal(response.status, 409)
+  assert.equal(response.json.ok, false)
+  assert.match(response.json.error, /switched off/u)
 })
 
 test('a first-time fetch never holds activation, because DSH abandons a slow start', async t => {  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))

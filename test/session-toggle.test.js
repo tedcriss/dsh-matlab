@@ -11,8 +11,11 @@ import { join } from 'node:path'
 
 import {
   createSessionToggleManager,
+  DISABLED_PROMPT_SECTION,
   installSessionToggles,
+  mcpResourceServersPrompt,
   SESSION_TOGGLES_FILE,
+  SESSION_DISABLED_PROMPT,
   sessionHasStarted,
   SessionToggleStore,
 } from '../lib/session-toggle.js'
@@ -71,8 +74,8 @@ function makeAgent({ id, events = [], header } = {}) {
 }
 
 /** A host double whose `get` returns the global registries by name. */
-function makeHost({ agents, tools, skills }) {
-  const services = { agents, tools, skills }
+function makeHost({ agents, tools, skills, mcpResources, mcpManager }) {
+  const services = { agents, tools, skills, mcpResources, mcpManager }
   return { get: name => services[name] }
 }
 
@@ -180,8 +183,17 @@ test('a disabled conversation gets tool, skill, and MCP-instruction masks', asyn
     'list_mcp_resources',
   ])
   const skills = makeGlobalSkills()
+  const mcpResources = {}
+  const mcpManager = {
+    list: () => [
+      { name: 'matlab', configured: false, status: { state: 'connected' } },
+      { name: 'scansci', configured: true, status: { state: 'connected' } },
+      { name: 'retired', configured: true, status: { state: 'disabled' } },
+      { name: 'broken-load', configured: true, status: { state: 'failed', reason: 'load' } },
+    ],
+  }
   const state = { options: { serverName: 'matlab' }, log: () => {} }
-  const manager = createSessionToggleManager(state, store, makeHost({ agents, tools, skills }))
+  const manager = createSessionToggleManager(state, store, makeHost({ agents, tools, skills, mcpResources, mcpManager }))
   manager.setGuard(tools.guard(exec => manager.checkGuard(exec)))
   manager.refreshAll()
 
@@ -195,7 +207,22 @@ test('a disabled conversation gets tool, skill, and MCP-instruction masks', asyn
   assert.deepEqual(shadowed.map(skill => skill.name), ['matlab-code', 'matlab-plot'])
   assert.ok(shadowed.every(skill => skill.invocation.modelInvocable === false
     && skill.invocation.userInvocable === false))
-  assert.deepEqual(agent.sections.map(section => [section.name, section.text]), [['mcp:matlab', '']])
+  // The registry-internal placeholders keep their names for shadowing, but
+  // neither the real routing descriptions nor any prompt names reach the model.
+  assert.ok(shadowed.every(skill => skill.description === 'Unavailable in this conversation.'
+    && skill.whenToUse === undefined))
+  assert.equal(agent.sections.find(section => section.name === 'mcp:matlab')?.text, '')
+  const resourceSection = agent.sections.find(section => section.name === 'mcp-resource-servers')
+  assert.ok(resourceSection, 'the shared MCP resource name list is shadowed per Agent')
+  const resourceText = resourceSection.text()
+  assert.ok(!resourceText.includes('matlab'))
+  assert.ok(!resourceText.includes('retired'))
+  assert.ok(!resourceText.includes('broken-load'))
+  assert.ok(resourceText.includes('scansci'))
+  assert.equal(agent.sections.find(section => section.name === DISABLED_PROMPT_SECTION)?.text,
+    SESSION_DISABLED_PROMPT)
+  assert.match(SESSION_DISABLED_PROMPT, /Do not answer, plan, suggest, write, review, debug, or execute/u)
+  assert.match(SESSION_DISABLED_PROMPT, /start a new conversation with MATLAB enabled/u)
 
   const guard = tools.guards[0]
   assert.equal(guard({
@@ -208,6 +235,15 @@ test('a disabled conversation gets tool, skill, and MCP-instruction masks', asyn
     'MATLAB resources are temporarily disabled for this conversation.')
   assert.equal(guard({ name: 'read_mcp_resource', arguments: { server: 'scansci', uri: 'x' }, agent }), undefined)
   assert.equal(guard({ name: 'mcp__matlab__evaluate_matlab_code', arguments: {}, agent: makeAgent({ id: 'other' }) }), undefined)
+  // A guessed hidden skill takes the exact unknown-skill error path; a
+  // non-MATLAB skill still goes through the official loader unaltered.
+  const hiddenSkill = guard({ name: 'skill', arguments: { name: 'matlab-plot' }, agent })
+  assert.deepEqual(hiddenSkill, {
+    reason: 'skill "matlab-plot" is unknown or no longer available',
+    info: { name: 'SkillError', code: 'SKILL_NOT_FOUND' },
+  })
+  assert.equal(guard({ name: 'skill', arguments: { name: 'scansci-pdf' }, agent }), undefined)
+  assert.equal(guard({ name: 'skill', arguments: { name: 'never-existed' }, agent }), undefined)
 
   // Re-enabling before the first message restores every capability.
   const enabled = await manager.set('s1', false)
@@ -246,6 +282,7 @@ test('a started conversation refuses to change and keeps its mask', async t => {
   assert.equal(refused.payload.code, 'session-started')
   assert.equal(store.isDisabled('s1'), true)
   assert.equal(agent.restricted.length, 1)
+  assert.equal(agent.sections.length, 2)
   assert.equal(manager.read('s1').payload.blank, false)
   assert.equal(manager.read('s1').payload.locked, true)
   manager.dispose()
@@ -287,8 +324,9 @@ test('new MATLAB tools, a server-name change, and a subagent all follow the mask
   state.options = { serverName: 'matlab2' }
   tools.names.push('mcp__matlab2__c')
   manager.refreshAll()
-  assert.equal(parent.sections.length, 1)
-  assert.equal(parent.sections[0].name, 'mcp:matlab2')
+  assert.equal(parent.sections.filter(section => section.name === 'mcp:matlab').length, 0)
+  assert.equal(parent.sections.find(section => section.name === 'mcp:matlab2')?.text, '')
+  assert.ok(parent.sections.some(section => section.name === DISABLED_PROMPT_SECTION))
   assert.deepEqual(parent.restricted[0], { deny: ['mcp__matlab2__c'] })
   manager.dispose()
   assert.deepEqual(parent.restricted, [])
@@ -319,6 +357,62 @@ test('disposing the manager tears down the guard and every mask', async t => {
   assert.deepEqual(agent.restricted, [])
   assert.equal(agent.providers.length, 0)
   assert.deepEqual(agent.sections, [])
+})
+
+test('a permanently disabled skill is shadowed for enabled conversations without the temporary notice', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'matlab-session-toggle-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new SessionToggleStore(join(root, SESSION_TOGGLES_FILE))
+  await store.load()
+  const agent = makeAgent({ id: 's1' })
+  const agents = { list: () => [agent], get: id => (id === 's1' ? agent : undefined) }
+  const tools = makeGlobalTools(['mcp__matlab__a'])
+  const globalSkills = {
+    async list() {
+      return [
+        { name: 'matlab-code', description: 'Write code', provider: 'filesystem', source: 'user-agents', path: '/home/me/.agents/skills/matlab-code/SKILL.md' },
+        { name: 'roadrunner-author-scenario', description: 'Author scenario', provider: 'matlab-disabled-guard', source: 'runtime' },
+        { name: 'matlab-plot', description: 'Plot data', provider: 'matlab', source: 'custom', path: '/matlab/plot' },
+        { name: 'scansci-pdf', description: 'Read papers', provider: 'filesystem', source: 'user-agents', path: '/home/me/.agents/skills/scansci-pdf/SKILL.md' },
+      ]
+    },
+  }
+  const state = {
+    options: { serverName: 'matlab' },
+    log: () => {},
+    // MATLAB is enabled, Simulink is enabled, but these two names were
+    // permanently disabled (for example two unselected groups).
+    skillGuard: { hidden: new Set(['matlab-code', 'roadrunner-author-scenario']) },
+  }
+  const manager = createSessionToggleManager(state, store, makeHost({
+    agents,
+    tools,
+    skills: globalSkills,
+  }))
+  manager.refreshAll()
+
+  // Only the permanently hidden names are shadowed. The enabled MATLAB skill
+  // and every unrelated skill stay untouched, and temporary-disable UI state
+  // still reports this conversation as enabled.
+  assert.equal(agent.restricted.length, 0)
+  assert.equal(agent.sections.length, 0)
+  assert.equal(manager.read('s1').payload.disabled, false)
+  assert.equal(agent.providers.length, 1)
+  const shadowed = await agent.providers[0].list()
+  assert.deepEqual(shadowed.map(skill => skill.name), ['matlab-code', 'roadrunner-author-scenario'])
+  assert.ok(shadowed.every(skill => skill.invocation.modelInvocable === false
+    && skill.invocation.userInvocable === false
+    && skill.description === 'Unavailable in this conversation.'))
+
+  // Changing settings updates the same registration's effective catalog.
+  state.skillGuard.hidden = new Set(['matlab-code'])
+  manager.refreshAll()
+  assert.deepEqual((await agent.providers[0].list()).map(skill => skill.name), ['matlab-code'])
+  state.skillGuard.hidden = new Set()
+  manager.refreshAll()
+  assert.equal(agent.providers.length, 0)
+  assert.equal(agent.restricted.length, 0)
+  manager.dispose()
 })
 
 test('installSessionToggles wires the injected host and exposes its read/write face', async t => {
@@ -368,7 +462,7 @@ test('installSessionToggles wires the injected host and exposes its read/write f
   assert.equal(changed.payload.disabled, true)
   assert.deepEqual(agent.restricted, [{ deny: ['mcp__matlab__a'] }])
   assert.equal(agent.providers.length, 1)
-  assert.equal(agent.sections.length, 1)
+  assert.deepEqual(agent.sections.map(section => section.name).sort(), ['mcp:matlab', DISABLED_PROMPT_SECTION].sort())
 
   // A newly created Agent also picks the durable decision up through its event.
   listeners['agent/created']({ agent })
@@ -379,4 +473,22 @@ test('installSessionToggles wires the injected host and exposes its read/write f
   for (const dispose of disposers) dispose()
   assert.equal(state.sessionManager, undefined)
   assert.equal(state.readSessionState, undefined)
+})
+
+test('the MCP resource prompt filters only the disabled server and disappears when none remain', () => {
+  const views = [
+    { name: 'matlab', status: { state: 'connected' } },
+    { name: 'zotero', status: { state: 'reconnecting', attempt: 1 } },
+    { name: 'off', status: { state: 'disabled' } },
+    { name: 'matlab', status: { state: 'disabled' } },
+  ]
+  assert.equal(
+    mcpResourceServersPrompt({ list: () => views }, 'matlab'),
+    '## MCP resource servers\n\n'
+      + 'Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with one of these names '
+      + 'as the server argument: ["zotero"].',
+  )
+  assert.equal(mcpResourceServersPrompt({ list: () => [{ name: 'matlab', status: { state: 'connected' } }] }, 'matlab'), '')
+  assert.equal(mcpResourceServersPrompt(undefined, 'matlab'), '', 'privacy wins when no public manager is available')
+  assert.equal(mcpResourceServersPrompt({ list: () => { throw new Error('not ready') } }, 'matlab'), '')
 })

@@ -5,9 +5,9 @@
 - **MATLAB MCP Server 工具** — `evaluate_matlab_code`、`run_matlab_file`、`run_matlab_test_file`、`check_matlab_code`、`detect_matlab_toolboxes`，以及两个 `guidelines://` 资源；
 - **MATLAB Agentic Toolkit 技能** — 24 个技能组、158 个 `SKILL.md`（按组按需加载）；
 - **Simulink Agentic Toolkit 技能** — 15 个技能组、56 个 `SKILL.md`，以及它的 `--extension-file` 工具扩展；与 MATLAB 技能包共用同一个 MCP Server，只是技能组不同。
-- **对话内快捷菜单** — 发送框左侧“完全权限”右侧的 MATLAB 按钮：可对新对话临时禁用/启用本对话的 MATLAB 能力，一键重置 MCP 连接，或打开本插件详情页；重置只重建连接，不删除 MATLAB、技能包或设置。
+- **对话内快捷菜单** — 发送框左侧“完全权限”右侧的 MATLAB 按钮：可对新对话临时禁用/启用本对话的 MATLAB 能力，一键重置 MCP 连接，或打开本插件详情页。临时禁用后，该对话看不到任何 MathWorks 技能名称、MCP 工具、schema 或服务器说明，并会收到“拒绝本对话中的 MATLAB 操作、请新开未禁用对话”的提示；重置只重建连接，不删除 MATLAB、技能包或设置。
 
-插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。
+插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。禁用边界也只使用 DSH 的 provider、Agent scope、system prompt 与 tool guard 扩展点。
 
 > **前置与默认行为**（与 DSH 商店条目一致）：需要本机 MATLAB **R2021a 或更新**；默认 `autoProvision: true`，首次使用时补齐 MathWorks MCP Server 与 MATLAB / Simulink Agentic Toolkit 最新 Release（Windows x64 / Linux x64 的发布包内置这些依赖，首次激活直接复制；其他平台下载；不 clone 仓库，也不需要本机有 `git`）；MathWorks 遥测默认关闭（只有把 `disableTelemetry` 设为 `false` 才开启）。
 
@@ -168,8 +168,8 @@ pnpm add file:/path/to/dsh-matlab
 | `toolkitRoots` | `[]` | 额外/替代的工具包目录；给定时优先。指向你自己的副本时，插件不会把它当成可更新/可替换的安装，激活时也不会再自动下载工具包（设置页仍可手动安装） |
 | `skillGroups` | `[]`（全部） | 要加载的技能组，写成 `类型:组名`（例如 `simulink:signal-processing`，类型是 `matlab` 或 `simulink`）；留空或 `['*']` 加载两个工具包的全部组，写裸组名则匹配所有工具包里的同名组（旧版本配置的写法仍然有效） |
 | `extensionFiles` | `[]` | 额外 MCP 工具定义文件（MATLAB 与 Simulink 工具包各自 `mcp-server-extensions` 声明的 `tools.json` 会自动带上） |
-| `disableMatlabSkills` | `false` | 整体关闭 MATLAB 工具包：它的技能组与 `tools.json` 工具扩展都不加载；MCP Server 本身与磁盘上的文件照常保留 |
-| `disableSimulinkSkills` | `false` | 整体关闭 Simulink 工具包：它的技能组与 `tools.json` 工具扩展都不加载；MCP Server 本身与磁盘上的文件照常保留 |
+| `disableMatlabSkills` | `false` | 整体关闭 MATLAB 工具包：它的技能组与 `tools.json` 工具扩展都不加载，其技能名称也会从 DSH 默认用户技能目录的 MathWorks 链接中遮蔽。两个工具包都关闭且未显式配置 `extensionFiles` 时，连共享的 MCP 连接也不挂载；磁盘文件仍保留 |
+| `disableSimulinkSkills` | `false` | 整体关闭 Simulink 工具包：它的技能组与 `tools.json` 工具扩展都不加载，其技能名称也会从 DSH 默认用户技能目录的 MathWorks 链接中遮蔽。两个工具包都关闭且未显式配置 `extensionFiles` 时，连共享的 MCP 连接也不挂载；磁盘文件仍保留 |
 | `watchSkills` | `true` | 工具包变更时热更新技能目录。两个工具包共用这一条监视器（技能提供方只有一个），所以它是“技能目录”一节里的一个开关，而不是每个模块各一个 |
 | `probe` / `probeTimeoutMs` | `true` / `20000` | 连接前做一次 MCP 握手探测 |
 | `statusRoute` | `true` | 提供 `GET /plugin/matlab/status` |
@@ -179,7 +179,7 @@ pnpm add file:/path/to/dsh-matlab
 插件自带 Web 界面（纯 ESM 客户端模块，无构建步骤）：
 
 - **设置 → MATLAB**（侧栏设置面板里的一页）：连接状态（阶段、插件版本、MATLAB 根、MCP Server 路径、实际线路、探测到的工具数）；**依赖**（一张三列表：模块 / 本地 Tag / 最新 Tag，三行分别是 MCP Server、MATLAB Agentic Toolkit、Simulink Agentic Toolkit，加三个按钮：检查更新、下载最新依赖、清空本地依赖，下载进行中还会出现“取消下载”）；**技能目录**（两个工具包共用的“监视工具包变化”开关）；**MATLAB 技能组**与**Simulink 技能组**两个模块（每个模块顶部是“启用 MATLAB / Simulink 技能与工具”总开关，下面是可上下滚动的两列列表：组名 + 技能数；默认全选，全部勾选时保存为“全部”，将来新增的组自动纳入；标“必需”的组锁定为已选，不能关闭；每个模块的“全选 / 清空”只作用于自己的工具包）；MATLAB 启动参数（根目录、启动方式与会话模式为单行单选、“使用当前对话的工作区目录作为起始目录”开关、起始目录（开关勾选时禁用）、启动即拉起、遥测默认关闭）；MCP Server（工具加载方式为“全部加载 / 按需加载”单选、可执行文件路径、命名空间、调用超时、连接预算）；依赖下载（**下载方式**在最上方，单行三段控：直连 / 前缀加速 / 使用代理；下方只显示所选方式需要的字段：直连没有额外字段，前缀加速只显示“GitHub 加速前缀”，使用代理只显示“代理地址”，再加当前线路、准备预算、启动等待）。下载错误先显示原始错误，再在下方用中文给出解决方案（检查当前下载方式、更换前缀或代理、调大“准备预算（ms）”、校验失败时重试）。空输入框里的路径示例按 **Host 平台**（Windows / macOS / Linux）显示，不按浏览器的平台。**保存 / 放弃修改固定在页面底部**，滚动到任何位置都能看到。
-- **发送框左下角的 MATLAB 菜单**：在“完全权限”右侧，三项分别是“临时禁用/启用”、“重置 MCP 连接”和“插件详情”。前一项只对**尚未发送第一条消息的新对话**开放：选择“临时禁用”后，MATLAB 图标变为灰色，该对话不再获得本插件的技能目录、MATLAB MCP 工具和服务说明（其他对话、共享的 MCP 连接与磁盘上的依赖都不受影响）；在发送第一条消息前可以再次打开菜单重新启用。对话一开始，这个状态就锁定，已禁用对话的 MATLAB 菜单不再可选，已启用对话的该项也不能再更改。当前对话的开关由插件数据目录下的 `session-toggles.json` 记住，恢复同一对话时仍然有效。重置会关闭当前 MCP 连接（`new` 模式下由 server 的 watchdog 停掉它启动的 MATLAB），并重新挂载一个新的连接；`auto`/`existing` 模式下连到的是你自己的共享 MATLAB，插件不会、也不应该把它杀掉。下一次 MATLAB 工具调用会按现有设置重新连接/启动 MATLAB。菜单里的“插件详情”直接打开本插件的详情页。
+- **发送框左下角的 MATLAB 菜单**：在“完全权限”右侧，三项分别是“临时禁用/启用”、“重置 MCP 连接”和“插件详情”。前一项只对**尚未发送第一条消息的新对话**开放：选择“临时禁用”后，MATLAB 图标变为灰色，该对话不获得任何 MathWorks 技能名称、MATLAB/Simulink MCP 工具或接口 schema，也不显示 MCP 服务器说明、按需工具目录，并从共享的 MCP 资源服务器列表中移除本服务器（其他对话、其他 MCP 服务器、共享的 MCP 连接与磁盘上的依赖都不受影响）。同时，插件向该对话的 system prompt 注入强制约束：本对话的 MATLAB 能力已被用户禁用，不得回答、规划、编写、审阅、调试或执行任何 MATLAB/Simulink 操作请求；用户若要操作 MATLAB，必须新开一个启用 MATLAB 且没有本对话临时禁用的对话。猜测已被隐藏的技能名称会得到与不存在技能完全相同的错误。在发送第一条消息前可以再次打开菜单重新启用。对话一开始，这个状态就锁定，已禁用对话的 MATLAB 菜单不再可选，已启用对话的该项也不能再更改。当前对话的开关由插件数据目录下的 `session-toggles.json` 记住，恢复同一对话时仍然有效。重置会关闭当前 MCP 连接（`new` 模式下由 server 的 watchdog 停掉它启动的 MATLAB），并重新挂载一个新的连接；`auto`/`existing` 模式下连到的是你自己的共享 MATLAB，插件不会、也不应该把它杀掉。下一次 MATLAB 工具调用会按现有设置重新连接/启动 MATLAB。菜单里的“插件详情”直接打开本插件的详情页。
 - **右下角进度对话框**：首次准备、或缺口被补齐时出现，显示“正在下载工具包发布包 / 正在下载二进制”、字节进度（镜像声明长度时是确定进度，否则流动条）、当前线路；**下载进行中可以取消**（见下节），也可以关掉对话框（后台继续），失败可重试。它只是提示，不挡住应用。
 
 设置保存后**立即生效**：页面通过 DSH 的 `settings` 服务写入 profile 补丁，DSH 把 volatile 变更提交给运行中的插件，插件收到 `loader/volatile-update` 后重新挂载受影响的部分（技能目录、MCP 桥）。直接在 `cordis.patch.yml` 里改这些字段效果相同。
@@ -348,7 +348,9 @@ Now you can use DeepSeek to work with MATLAB.
 
 最省事的是 **设置 → MATLAB → MATLAB 技能组 / Simulink 技能组**：两个模块都是可上下滚动的两列列表，左列是组名、右列是技能数；点开关后保存即生效，不用重启。每个模块的“全选 / 清空”只作用于自己的工具包，所以关掉一个 Simulink 组不会连带关掉同名的 MATLAB 组。标“必需”的组（Simulink 工具包的 `model-based-design-core`）勾选框已锁定为选中且禁用，点“清空”也会保留它——厂商声明每个用户都需要它，页面与 Host 都不允许关闭。
 
-每个模块顶部的“启用 MATLAB / Simulink 技能与工具”是这个仓库的**总开关**：关掉后**该仓库提供的东西全部不加载**——所有技能目录不挂载（连必需组也不挂载），它的 `tools.json` 也不传给 MCP Server，等价于“这个工具包不存在”；但 MCP Server 本身、依赖表里的安装/更新，以及磁盘上的文件都不受影响。逐个组的勾选状态会被保留，页面仍显示原来的勾选、只是置灰不可点，重新打开时原样恢复（不需要重新下载）。走配置时写 `disableMatlabSkills: true` / `disableSimulinkSkills: true`。
+每个模块顶部的“启用 MATLAB / Simulink 技能与工具”是这个仓库的**总开关**：关掉后**该仓库提供的东西全部不加载**——所有技能目录不挂载（连必需组也不挂载），它的 `tools.json` 也不传给 MCP Server，并遮蔽该仓库所有技能名称（包括 MathWorks 安装器链接到 DSH 默认用户技能目录的副本），等价于“这个工具包不存在”。DSH 的全局技能注册表没有删除/排除某个 provider 的公开 API，因此插件使用 DSH 标准 provider 在每个生效层用“不可调用”的同名占位覆盖；模型目录、`skill` 工具和 `/技能` 入口都看不到、也加载不到这些禁用技能。被取消勾选的组同理：其名称不会因为外部 MathWorks 链接而重新出现。逐个组的勾选状态会被保留，页面仍显示原来的勾选、只是置灰不可点，重新打开时原样恢复（不需要重新下载）。共享的 MCP Server 只在仍有启用的工具包或显式 `extensionFiles` 时挂载；两个工具包都关闭且没有显式扩展文件时，MCP 客户端会卸载，进程、工具、资源与 MCP 提示段一并撤下（不会删除磁盘依赖或 MATLAB）。走配置时写 `disableMatlabSkills: true` / `disableSimulinkSkills: true`。
+
+> **框架边界（如实说明）**：DSH 当前的 `ctx.skills` 只提供“注册/覆盖”而不提供“按 profile 或 Agent 隐藏/排除 provider”，`dsh-tool-skill` 的 `excludedSkills` 又是全局静态配置、不能按会话变化。因此这些禁用技能在**插件内部的 registry 视图**里仍以无调用权限的泛化占位存在（名称用于同名遮蔽，描述统一为 unavailable）；任何通过 `ctx.skills.list()` 编程读取的宿主插件仍能看到名称。模型与对话可见面（技能目录、`skill` 工具、`/技能` 自动加载、MCP 工具/schema、按需工具目录、MCP server instructions、资源服务器名单、已持久化的禁用会话）则由标准 scope 与 guard 完整隔离。已开始对话在设置永久关闭后会在下一步发布移除 MathWorks 条目的替换目录（旧对话日志中的历史名称不会抹除）；要得到从未出现过 MathWorks 名称的全新上下文，请新开会话。**不会**阻止模型通过通用 shell 直接运行主机上另行安装的 `matlab` 可执行文件——那不属于插件挂载的 MATLAB 能力，永久禁用时也不凭“能力名称”拦截普通 shell 命令。
 
 想写进配置就用下面三种写法（都在 profile 的 `cordis.patch.yml` 里覆盖 `matlab-agentic` 这一行）：
 
