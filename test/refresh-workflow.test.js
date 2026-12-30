@@ -14,7 +14,7 @@ async function workflow() {
 test('a refresh runs weekly and on demand, never on a push', async () => {
   const text = await workflow()
   assert.match(text, /workflow_dispatch:/u)
-  assert.match(text, /schedule:\s*\n(?:\s*#[^\n]*\n)*\s*- cron: '23 3 \* \* 1'/u)
+  assert.match(text, /schedule:\s*\n(?:\s*#[^\n]*\n)*\s*- cron: '0 19 \* \* 6'/u)
   assert.equal(/^\s+push:/mu.test(text), false)
   assert.equal(/^\s+release:/mu.test(text), false)
   assert.equal(/^\s+repository_dispatch:/mu.test(text), false)

@@ -17,9 +17,10 @@ name: refresh-release
 
 on:
   schedule:
-    # Weekly, Monday 03:23 UTC (11:23 Asia/Shanghai). GitHub may start scheduled
-    # workflows late during periods of high load; the run always repacks.
-    - cron: '23 3 * * 1'
+    # Every Sunday at 03:00:00 Asia/Shanghai (UTC+8), which is Saturday 19:00
+    # UTC. GitHub cron has minute precision and uses UTC. Scheduled runs may
+    # start late under load; every run repacks.
+    - cron: '0 19 * * 6'
   workflow_dispatch:
 
 permissions:

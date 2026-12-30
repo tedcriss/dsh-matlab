@@ -449,7 +449,7 @@ bundle/linux-x64/bin/matlab-mcp-server
 
 内置依赖会随上游发版而过时，但用户不应为了换一份内置依赖再升一个插件版本。新增 `.github/workflows/refresh-release.yml`：只换最新已发布 GitHub Release 的两个 `.tgz`，不改 `package.json`/版本号/tag/提交历史，也不重新发布 npm（同一版本在 npm 不可覆盖）。
 
-**触发。** GitHub Actions 的 `release` 事件只覆盖本仓库；GitHub 也没有可订阅其他仓库 release 的原生触发器，`repository_dispatch` 需要上游仓库主动持有并发送本仓库 token，MathWorks 的三个上游仓库不具备这个动作。因此采用无额外凭证的降级方案：每周一 03:23 UTC 定时运行，加 `workflow_dispatch` 手动入口。每次运行都重打包，不依赖上游 webhook，也不缓存 token。
+**触发。** GitHub Actions 的 `release` 事件只覆盖本仓库；GitHub 也没有可订阅其他仓库 release 的原生触发器，`repository_dispatch` 需要上游仓库主动持有并发送本仓库 token，MathWorks 的三个上游仓库不具备这个动作。因此采用无额外凭证的降级方案：北京时间每周日 03:00:00 定时运行，加 `workflow_dispatch` 手动入口。GitHub Actions cron 按 UTC 且精确到分钟，北京时间为 UTC+8，所以表达式是 `0 19 * * 6`（周六 19:00 UTC）。每次运行都重打包，不依赖上游 webhook，也不缓存 token；GitHub 高负载时可能延后实际派发，这是平台调度语义。
 
 **固定的源码与变化的依赖。** 运行的 workflow 定义来自默认分支，但包必须来自已发布版本：先用 `gh api repos/$GITHUB_REPOSITORY/releases/latest` 取最新正式 Release 的 tag，校验它是 `vX.Y.Z`，`git checkout --detach` 到该 tag 的 commit，再确认 `package.json` 的版本等于 tag 去掉 `v`。随后在该树上运行 `npm test`，执行原发布流程同一个 `scripts/bundle-dependencies.mjs --out bundle --mode direct`（上游都走 `releases/latest`），并检查 manifest 的 `packageVersion`、两个工具包的 tag、两个平台 MCP Server 的 tag 与已校验的 `sha256`。`generatedAt` 与 tarball 每次都会变化，所以“没有新上游版本”时重打也会产生新的字节，这是按触发即重打的语义。
 

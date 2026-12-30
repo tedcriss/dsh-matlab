@@ -550,7 +550,7 @@ gh workflow run refresh-release.yml
 
 发布到 npm 走的是**可信发布（OIDC）**：`.github/workflows/release.yml` 声明 `id-token: write`，npm 侧为该包登记的唯一可信发布者就是“GitHub Actions + tedcriss/dsh-matlab + `release.yml`”，仓库里不放任何 npm token。发布链是：触发 workflow → 建 GitHub Release（两个同字节资产）→ 同一版本 `npm publish` → 校验标签、资产与 npm 三处一致。
 
-**刷新已发布版本的依赖包（版本号不变）。** `.github/workflows/refresh-release.yml` 每次运行都先取本仓库 `releases/latest` 的 tag，检出该 tag 的代码并确认 `package.json` 与 tag 一致，再运行该版本的测试、用 `scripts/bundle-dependencies.mjs --out bundle --mode direct` 取触发时最新的 MATLAB MCP Server（Windows x64 / Linux x64）和 MATLAB / Simulink Agentic Toolkit，打包并覆盖这个 Release 的两个资产。它不写版本号、不推 commit 或 tag，也不发布 npm。GitHub Actions 的 `release` 事件只能订阅本仓库，不能直接由 MathWorks 三个上游仓库的发版触发，因此这里用**每周一 03:23 UTC（北京时间 11:23）定时运行 + 手动 `workflow_dispatch`**；GitHub 高负载时定时任务可能延后，但每次运行都会重新打包。它和 `release.yml` 共用 `concurrency: release`，两者不会同时写资产。上传用 `gh release upload --clobber` 依次替换两个同字节文件名，最后读取远端资产的 `sha256` 与本次本地构建逐一核对；若中途失败，重跑一次即可把两个名字重新对齐。由于 npm 的已发布版本不可覆盖，刷新后 GitHub Release 资产可以携带比 npm 同版本包更新的内置依赖。
+**刷新已发布版本的依赖包（版本号不变）。** `.github/workflows/refresh-release.yml` 每次运行都先取本仓库 `releases/latest` 的 tag，检出该 tag 的代码并确认 `package.json` 与 tag 一致，再运行该版本的测试、用 `scripts/bundle-dependencies.mjs --out bundle --mode direct` 取触发时最新的 MATLAB MCP Server（Windows x64 / Linux x64）和 MATLAB / Simulink Agentic Toolkit，打包并覆盖这个 Release 的两个资产。它不写版本号、不推 commit 或 tag，也不发布 npm。GitHub Actions 的 `release` 事件只能订阅本仓库，不能直接由 MathWorks 三个上游仓库的发版触发，因此这里用**北京时间每周日 03:00（UTC 周六 19:00，cron `0 19 * * 6`）定时运行 + 手动 `workflow_dispatch`**；GitHub 高负载时定时任务可能延后，但每次运行都会重新打包。它和 `release.yml` 共用 `concurrency: release`，两者不会同时写资产。上传用 `gh release upload --clobber` 依次替换两个同字节文件名，最后读取远端资产的 `sha256` 与本次本地构建逐一核对；若中途失败，重跑一次即可把两个名字重新对齐。由于 npm 的已发布版本不可覆盖，刷新后 GitHub Release 资产可以携带比 npm 同版本包更新的内置依赖。
 
 - 纯 ESM，`lib/` 即运行时，无需编译；
 - 四个 `@deepseek-ai/*` 依赖都声明为 **optional peer**：它们由 DSH 安装本身提供，若声明成必需依赖，包管理器会去公共 registry 取（`@deepseek-ai/schemastery` 在 npm 上会连带拉取未发布的 DSH 包而安装失败）；
@@ -572,7 +572,7 @@ gh workflow run refresh-release.yml
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）
   - `.github/workflows/release.yml` — 唯一发布者：校验版本 → `npm test` → 写版本号并推 bump commit → 打标签 → `scripts/bundle-dependencies.mjs` 生成 Windows x64 / Linux x64 依赖并写入 `bundle/` → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 经 OIDC 发 npm → 三处自检。包结构检查（必需文件、`bundle/manifest.json` 与两个平台二进制、不夹带 `assets/`/`test/`/`scripts/`、200 MiB 上限）也在这里。
-  - `.github/workflows/refresh-release.yml` — 只刷新最新已发布 GitHub Release 的两个资产：代码固定在最新 release tag，依赖取触发时上游最新 release，一致性由“同一次 `npm pack` + 两个名字同字节 + 远端摘要核对”保证；不改版本/标签/代码、不发 npm。每周一定时运行，也可手动触发。
+  - `.github/workflows/refresh-release.yml` — 只刷新最新已发布 GitHub Release 的两个资产：代码固定在最新 release tag，依赖取触发时上游最新 release，一致性由“同一次 `npm pack` + 两个名字同字节 + 远端摘要核对”保证；不改版本/标签/代码、不发 npm。北京时间每周日 03:00 定时运行，也可手动触发。
 
 ## 许可
 
