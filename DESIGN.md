@@ -429,7 +429,7 @@ bundle/win32-x64/bin/matlab-mcp-server.exe
 bundle/linux-x64/bin/matlab-mcp-server
 ```
 
-`manifest.json` 记录 `format`、包版本、平台清单、每个二进制的 tag / 大小 / `sha256`，以及两个工具包的 Release Tag 与文件数。实测本次 bundle 未压缩 105,502,700 字节，`npm pack` 后约 41.6 MB；workflow 会校验 `package/bundle/manifest.json`、两个平台二进制和两个 `.dsh-matlab-release.json` 均在包内，并把原有 512 KB 上限改成 200 MiB（旧上限只适用于无依赖的纯代码包）。`package.json` 的 `files` 增加 `bundle/**`，`.gitignore` 忽略生成目录；GitHub Release 的两个资产名和 npm 仍来自同一次 `npm pack`，字节相同。
+`manifest.json` 记录 `format`、包版本、平台清单、每个二进制的 tag / 大小 / `sha256`，以及两个工具包的 Release Tag 与文件数。实测本次 bundle 未压缩 105,502,700 字节，`npm pack` 后约 41.6 MB；workflow 会校验 `package/bundle/manifest.json`、两个平台二进制和两个 `.dsh-matlab-release.json` 均在包内，并把原有 512 KB 上限改成 200 MiB（旧上限只适用于无依赖的纯代码包）。`package.json` 的 `files` 增加 `bundle/**`，`.gitignore` 忽略生成目录；初次发版时 GitHub Release 的两个资产名和 npm 仍来自同一次 `npm pack`，字节相同。之后可由 §4.22 的刷新流程只重打 GitHub Release 资产，npm 保留初发字节。
 
 **运行时同步（每次激活）。** 新增 [lib/bundled.js](../lib/bundled.js)：`BUNDLED_PLATFORMS` 只有 `win32-x64` 与 `linux-x64`；`bundledPlatformKey()` 对其他平台/架构返回 `undefined`。`syncBundledDependencies()` 在 `activate()` 中、发现工具包与二进制之前 `await` 调用；它不再以 `autoProvision` 为条件（该开关只控制联网下载）。每次启动都对受管依赖做同一件事：
 
@@ -445,6 +445,16 @@ bundle/linux-x64/bin/matlab-mcp-server
 
 **未打包平台。** `darwin-x64`、`darwin-arm64`、`linux-arm64`、`win32-arm64` 等没有 `bundle/<key>` 或不在 `BUNDLED_PLATFORMS`：`syncBundledDependencies()` 返回 `unsupported-platform`，不改动数据目录，也不产生自动更新提示，激活继续使用既有的后台首次下载。Windows 与 Linux 的 x64 包内工具包相同，所以体积只有两份服务器二进制加一份共享 catalogs。
 
+### 4.22 用上游最新依赖重打最后版本的 Release 资产
+
+内置依赖会随上游发版而过时，但用户不应为了换一份内置依赖再升一个插件版本。新增 `.github/workflows/refresh-release.yml`：只换最新已发布 GitHub Release 的两个 `.tgz`，不改 `package.json`/版本号/tag/提交历史，也不重新发布 npm（同一版本在 npm 不可覆盖）。
+
+**触发。** GitHub Actions 的 `release` 事件只覆盖本仓库；GitHub 也没有可订阅其他仓库 release 的原生触发器，`repository_dispatch` 需要上游仓库主动持有并发送本仓库 token，MathWorks 的三个上游仓库不具备这个动作。因此采用无额外凭证的降级方案：每周一 03:23 UTC 定时运行，加 `workflow_dispatch` 手动入口。每次运行都重打包，不依赖上游 webhook，也不缓存 token。
+
+**固定的源码与变化的依赖。** 运行的 workflow 定义来自默认分支，但包必须来自已发布版本：先用 `gh api repos/$GITHUB_REPOSITORY/releases/latest` 取最新正式 Release 的 tag，校验它是 `vX.Y.Z`，`git checkout --detach` 到该 tag 的 commit，再确认 `package.json` 的版本等于 tag 去掉 `v`。随后在该树上运行 `npm test`，执行原发布流程同一个 `scripts/bundle-dependencies.mjs --out bundle --mode direct`（上游都走 `releases/latest`），并检查 manifest 的 `packageVersion`、两个工具包的 tag、两个平台 MCP Server 的 tag 与已校验的 `sha256`。`generatedAt` 与 tarball 每次都会变化，所以“没有新上游版本”时重打也会产生新的字节，这是按触发即重打的语义。
+
+**同字节替换与验证。** 仍然只做一次 `npm pack`，把它复制成 `dsh-plugin-matlab.tgz` 和 `dsh-matlab.tgz` 两个名字；重跑发布流程里的包结构、平台文件、自带目录排除和 200 MiB 上限检查，并用 `tar -xOzf` 核对包内 `package.json` 版本。然后 `gh release upload "$RELEASE_TAG" … --clobber` 把两个资产都替换为新字节。这里是仓库唯一有意使用 `--clobber` 的地方：普通 `release.yml` 仍不覆盖已存在资产，避免并发发布者写两种字节；刷新流程与它共用 `concurrency: group: release, cancel-in-progress: false`，并只操作已经存在的 Release。GitHub 没有一次请求原子替换两个资产的接口，所以上传后必须再次读 Release：拿远端每个资产的 `digest` 与本次本地 tarball 的 SHA-256 逐一比较，两个都相等才算完成。若只换上第一个就失败，重跑会用同一次新构建把两个名字都覆盖回来。npm、tag、bump commit 和发布说明都不在这次写入范围内。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
@@ -452,6 +462,7 @@ bundle/linux-x64/bin/matlab-mcp-server
 | 失败点 | 行为 | 用户看到 |
 | --- | --- | --- |
 | 发布时两个资产名被并发写入不同字节 | workflow 不覆盖已存在资产（无 `--clobber`），改由先写入者胜出 | 曾经发生一次（v1.2.16：115,858 / 116,144），改用单一发布者后不再有时序窗口 |
+| 定时刷新时上游下载、打包或两次上传之间失败 | 不推进版本或标签；`--clobber` 只在整个本地构建与检查通过后执行。若在两次上传之间失败，远端可能暂时一新一旧，摘要核对让本次运行标红；重跑整条流程覆盖两个名字 | Actions 运行失败；重跑后两个资产与最新构建同摘要 |
 | 找不到工具包 | `autoProvision` 为真则按 `kind` 安装缺失的最新 Release（`toolkitRoots` 非空时不动），否则告警继续 | 日志 + `status.toolkit` 缺一项；工具仍可用 |
 | 包内同步的某一项失败（校验不符、源缺失、文件被占用等） | 该项进入 `status.bundleSync.failed`，旧副本保留（或仍缺失），其余项继续同步；成功的自动更新仍会提示 | 日志 warning；下次启动重新比较；不阻断启动，缺失项按原探测/下载路径处理 |
 | `skillGroups` 里有未知组 | **激活失败**（配置错误自包含，尽早失败） | 报错里列出所有可用组名 |

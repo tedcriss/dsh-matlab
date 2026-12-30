@@ -539,6 +539,9 @@ node scripts/download-live.mjs --mode direct --home "$DSH_HOME"
 # 发版：手动触发一次 workflow，由它建 Release 并把同一版本发到 npm
 gh workflow run release.yml -f version=1.3.1
 gh run watch         # 看这次发布跑完（打标签、两个资产、npm 三步都会自检）
+
+# 不换版本、不重发 npm：只用上游最新依赖重打最新 Release 的两个资产
+gh workflow run refresh-release.yml
 ```
 
 **为什么 `node --test` 不算下载测试：** 它会绕开真实网络（或在没有网络时跳过）。`scripts/download-live.mjs` 会把 `<DSH_HOME>/matlab`（默认 `$DSH_HOME`，否则 `~/.dsh`）改名成同级的 `.live-test-backup-<时间>`，**实际清空已有依赖**，然后只用生产下载代码与真实网络重新下载 MATLAB MCP Server 二进制（通过 Release SHA-256 校验）和 MATLAB / Simulink 两个 Agentic Toolkit 最新 Release，解压后用 `--version`、`.dsh-matlab-release.json` 与 `discoverToolkits()` 核验；成功才删除备份，失败会清掉半成品并恢复原安装。在真实 profile 上跑之前先停掉 DSH 服务；更安全的做法是把已有 `matlab` 目录复制到一个临时 DSH home，再用 `--home` 指过去（本地验证即这样做的）。`npm run test:download -- --mode prefix --prefix …` 是同一入口。
@@ -546,6 +549,8 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
 **发布是手动触发的，不随 commit 自动发生。** 推送 `main` 永远不产生版本；发版只有两条路：上面的 `workflow_dispatch`（推荐，由它改版本号、推 bump commit、打标签、建 Release、发 npm），或手工推一个 `v*` 标签让同一个 workflow 走“标签模式”。两条路都幂等：重复触发同一版本时，已存在的版本号 / 标签 / 资产 / npm 包各自跳过，所以它也是失败后的重试入口。
 
 发布到 npm 走的是**可信发布（OIDC）**：`.github/workflows/release.yml` 声明 `id-token: write`，npm 侧为该包登记的唯一可信发布者就是“GitHub Actions + tedcriss/dsh-matlab + `release.yml`”，仓库里不放任何 npm token。发布链是：触发 workflow → 建 GitHub Release（两个同字节资产）→ 同一版本 `npm publish` → 校验标签、资产与 npm 三处一致。
+
+**刷新已发布版本的依赖包（版本号不变）。** `.github/workflows/refresh-release.yml` 每次运行都先取本仓库 `releases/latest` 的 tag，检出该 tag 的代码并确认 `package.json` 与 tag 一致，再运行该版本的测试、用 `scripts/bundle-dependencies.mjs --out bundle --mode direct` 取触发时最新的 MATLAB MCP Server（Windows x64 / Linux x64）和 MATLAB / Simulink Agentic Toolkit，打包并覆盖这个 Release 的两个资产。它不写版本号、不推 commit 或 tag，也不发布 npm。GitHub Actions 的 `release` 事件只能订阅本仓库，不能直接由 MathWorks 三个上游仓库的发版触发，因此这里用**每周一 03:23 UTC（北京时间 11:23）定时运行 + 手动 `workflow_dispatch`**；GitHub 高负载时定时任务可能延后，但每次运行都会重新打包。它和 `release.yml` 共用 `concurrency: release`，两者不会同时写资产。上传用 `gh release upload --clobber` 依次替换两个同字节文件名，最后读取远端资产的 `sha256` 与本次本地构建逐一核对；若中途失败，重跑一次即可把两个名字重新对齐。由于 npm 的已发布版本不可覆盖，刷新后 GitHub Release 资产可以携带比 npm 同版本包更新的内置依赖。
 
 - 纯 ESM，`lib/` 即运行时，无需编译；
 - 四个 `@deepseek-ai/*` 依赖都声明为 **optional peer**：它们由 DSH 安装本身提供，若声明成必需依赖，包管理器会去公共 registry 取（`@deepseek-ai/schemastery` 在 npm 上会连带拉取未发布的 DSH 包而安装失败）；
@@ -567,6 +572,7 @@ gh run watch         # 看这次发布跑完（打标签、两个资产、npm �
   - `lib/probe.js` — 一次性 stdio MCP 握手
   - `lib/version.js` — 插件自身版本与包名的唯一来源（读 `package.json`）
   - `.github/workflows/release.yml` — 唯一发布者：校验版本 → `npm test` → 写版本号并推 bump commit → 打标签 → `scripts/bundle-dependencies.mjs` 生成 Windows x64 / Linux x64 依赖并写入 `bundle/` → 建 Release 并上传 `dsh-matlab.tgz` 与 `dsh-plugin-matlab.tgz`（同一份字节）→ 经 OIDC 发 npm → 三处自检。包结构检查（必需文件、`bundle/manifest.json` 与两个平台二进制、不夹带 `assets/`/`test/`/`scripts/`、200 MiB 上限）也在这里。
+  - `.github/workflows/refresh-release.yml` — 只刷新最新已发布 GitHub Release 的两个资产：代码固定在最新 release tag，依赖取触发时上游最新 release，一致性由“同一次 `npm pack` + 两个名字同字节 + 远端摘要核对”保证；不改版本/标签/代码、不发 npm。每周一定时运行，也可手动触发。
 
 ## 许可
 

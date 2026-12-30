@@ -1,0 +1,197 @@
+# Refresh the built-in dependencies without changing the plugin version.
+#
+# GitHub Actions cannot subscribe to `release` events in the three MathWorks
+# repositories whose artifacts are bundled here. This workflow therefore runs
+# weekly and on demand. Every run resolves `releases/latest` in THIS repository,
+# checks out that release tag, runs its tests, and repacks it with whatever
+# versions of the MATLAB MCP Server and the two agentic toolkits are latest at
+# run time.
+#
+# The version, source, tag, and npm publication are never changed. Only the two
+# asset names in the existing GitHub Release are replaced, with --clobber, by
+# two copies of the same fresh tarball. It shares the `release` concurrency
+# group with release.yml, so a refresh and a normal release cannot upload at
+# the same time. Re-running is also the recovery path if one upload succeeded
+# and the next one failed.
+name: refresh-release
+
+on:
+  schedule:
+    # Weekly, Monday 03:23 UTC (11:23 Asia/Shanghai). GitHub may start scheduled
+    # workflows late during periods of high load; the run always repacks.
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Select the latest published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if ! printf '%s' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "latest release tag is not a plain v-semver tag: $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          git fetch --force --tags origin
+          commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}")
+          # The workflow itself comes from the default branch; the package must
+          # come from the released tag, not from whatever main contains today.
+          git checkout --detach "$commit"
+          current=$(node -p "require('./package.json').version")
+          if [ "$current" != "$version" ]; then
+            echo "$tag resolves to package.json $current, expected $version" >&2
+            exit 1
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "refreshing $tag from $(git rev-parse HEAD)"
+
+      - name: Test the released code
+        run: npm test
+
+      - name: Bundle the latest upstream dependencies
+        run: |
+          set -euo pipefail
+          node scripts/bundle-dependencies.mjs --out bundle --mode direct
+          node - <<'NODE'
+          const fs = require('node:fs')
+          const manifest = JSON.parse(fs.readFileSync('bundle/manifest.json', 'utf8'))
+          const expectedPlatforms = ['linux-x64', 'win32-x64']
+          const actualPlatforms = Object.keys(manifest.platforms ?? {}).sort()
+          if (JSON.stringify(actualPlatforms) !== JSON.stringify(expectedPlatforms)) {
+            throw new Error(`bundle platforms must be ${expectedPlatforms.join(', ')}; got ${actualPlatforms.join(', ')}`)
+          }
+          if (manifest.packageVersion !== process.env.RELEASE_VERSION) {
+            throw new Error(`bundle was built for ${manifest.packageVersion}, not ${process.env.RELEASE_VERSION}`)
+          }
+          const versions = {}
+          for (const kind of ['matlab', 'simulink']) {
+            const tag = manifest.toolkits?.[kind]?.tag
+            if (typeof tag !== 'string' || tag.length === 0) {
+              throw new Error(`bundle is missing the ${kind} toolkit release tag`)
+            }
+            versions[kind] = tag
+          }
+          for (const platform of expectedPlatforms) {
+            const server = manifest.platforms[platform]?.server
+            if (typeof server?.tag !== 'string' || server.tag.length === 0) {
+              throw new Error(`bundle is missing the ${platform} MCP Server release tag`)
+            }
+            if (server.verified !== true || !/^[0-9a-f]{64}$/u.test(server.sha256 ?? '')) {
+              throw new Error(`bundle does not carry a verified SHA-256 for ${platform} MCP Server`)
+            }
+            versions[`mcp-${platform}`] = server.tag
+          }
+          console.log(JSON.stringify({
+            packageVersion: manifest.packageVersion,
+            generatedAt: manifest.generatedAt,
+            upstream: versions,
+          }, null, 2))
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            `### Refreshed upstream dependencies for v${manifest.packageVersion}`,
+            '',
+            '| Dependency | Release |',
+            '| --- | --- |',
+            `| MATLAB Agentic Toolkit | \`${versions.matlab}\` |`,
+            `| Simulink Agentic Toolkit | \`${versions.simulink}\` |`,
+            `| MATLAB MCP Server (linux-x64) | \`${versions['mcp-linux-x64']}\` |`,
+            `| MATLAB MCP Server (win32-x64) | \`${versions['mcp-win32-x64']}\` |`,
+            '',
+          ].join('\n'))
+          NODE
+
+      - name: Pack both asset names from the refreshed release tree
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          npm pack --pack-destination dist
+          mv "dist/dsh-matlab-$RELEASE_VERSION.tgz" dist/dsh-plugin-matlab.tgz
+          # A store may download either name. Both must be the same fresh bytes.
+          cp dist/dsh-plugin-matlab.tgz dist/dsh-matlab.tgz
+          cmp -s dist/dsh-plugin-matlab.tgz dist/dsh-matlab.tgz
+          packed_version=$(tar -xOzf dist/dsh-plugin-matlab.tgz package/package.json | node -e '
+            let input = ""
+            process.stdin.setEncoding("utf8")
+            process.stdin.on("data", chunk => { input += chunk })
+            process.stdin.on("end", () => process.stdout.write(JSON.parse(input).version))
+          ')
+          if [ "$packed_version" != "$RELEASE_VERSION" ]; then
+            echo "the packed package.json says $packed_version, expected $RELEASE_VERSION" >&2
+            exit 1
+          fi
+          listing=$(tar -tzf dist/dsh-plugin-matlab.tgz)
+          for required in \
+            package/package.json \
+            package/lib/index.js \
+            package/client/client.js \
+            package/cordis.patch.yml \
+            package/bundle/manifest.json \
+            package/bundle/win32-x64/bin/matlab-mcp-server.exe \
+            package/bundle/linux-x64/bin/matlab-mcp-server \
+            package/bundle/shared/toolkits/matlab-agentic-toolkit/.dsh-matlab-release.json \
+            package/bundle/shared/toolkits/simulink-agentic-toolkit/.dsh-matlab-release.json; do
+            grep -qx "$required" <<< "$listing" || { echo "the archive is missing $required" >&2; exit 1; }
+          done
+          if grep -Eq '^package/(assets|test|scripts)/' <<< "$listing"; then
+            echo "the archive ships repository-only material" >&2
+            exit 1
+          fi
+          size=$(stat -c %s dist/dsh-plugin-matlab.tgz)
+          if [ "$size" -gt 209715200 ]; then
+            echo "the archive is ${size} bytes, above the 200 MiB ceiling" >&2
+            exit 1
+          fi
+          expected=$(sha256sum dist/dsh-plugin-matlab.tgz | awk '{print $1}')
+          echo "PACKAGE_SHA256=$expected" >> "$GITHUB_ENV"
+          printf 'packed %s bytes for v%s with sha256:%s\n' "$size" "$RELEASE_VERSION" "$expected"
+
+      - name: Replace both assets in the existing GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # This is the one deliberate --clobber in the repository: the version
+          # and tag stay fixed, while both names get the freshly built bytes.
+          gh release upload "$RELEASE_TAG" dist/dsh-plugin-matlab.tgz dist/dsh-matlab.tgz --clobber
+
+      - name: Verify the remote assets match the fresh local tarball
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          expected=$(sha256sum dist/dsh-plugin-matlab.tgz | awk '{print $1}')
+          if [ "$expected" != "$PACKAGE_SHA256" ]; then
+            echo "the local tarball changed while it was being uploaded" >&2
+            exit 1
+          fi
+          digests=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | "\(.name) \(.digest)"')
+          for asset in dsh-plugin-matlab.tgz dsh-matlab.tgz; do
+            actual=$(awk -v name="$asset" '$1 == name { print $2 }' <<< "$digests")
+            if [ "$actual" != "sha256:$expected" ]; then
+              echo "$asset on $RELEASE_TAG has ${actual:-no digest}, expected sha256:$expected" >&2
+              exit 1
+            fi
+            echo "$asset: $actual"
+          done
+          echo "both assets on $RELEASE_TAG now carry sha256:$expected; version, tag, and npm were not changed" >> "$GITHUB_STEP_SUMMARY"
