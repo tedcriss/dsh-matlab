@@ -478,6 +478,8 @@ bundle/linux-x64/bin/matlab-mcp-server
 
 **2）插件详情页不再暴露重复的组件开关。** dsh-matlab 的 bundle patch 只插入 `matlab-agentic` 一个组件行。DSH 0.4 的插件管理器会在“包含的组件”里为每个声明的行画一个开关，而页面顶部已有控制整个 bundle 的启用开关；两者对只有一个组件的本插件功能完全等价。逐项检查 DSH 0.4.0-rc.1 与上游 0.4.1-alpha.1 的插件管理器、bundle 清单和 slot 合约后，没有可用于隐藏某一行或禁止切换某个行的公开清单字段或 slot（`plugins.bundle.config` / `plugins.bundle.settings` 只能追加内容，不能移除宿主绘制的行列表；匿名 Loader 行虽不出现在列表里，却会失去 `id: matlab-agentic` 的稳定配置入口）。因此本次在插件自己的客户端样式里加入一条仅匹配本插件详情页的展示规则：`[data-plugin-detail='dsh-matlab'] [data-plugin-rows] { display: none }`。它只隐藏重复的行列表，不修改宿主状态或开关语义；bundle 关闭时本插件的客户端模块不加载，但此时宿主本来也不渲染组件开关，所以两种状态下都不存在可调整的组件开关，顶部 bundle 开关是唯一控制。这不是 DSH 的正式组件可见性 API；若以后官方提供该能力，应替换这条窄 CSS 规则。
 
+**验证（2026-12-31）。** 本机 Windows（DSH 0.4.0-rc.1，Node 24.22.3）`node --test` 301 项全部通过；在运行中的 Desktop 插件详情页确认页面不再出现“包含的组件”行列表或重复组件开关，顶部插件开关和设置页保持正常。blsc-beijing 的 Linux（DSH 0.4.0-rc.2，Node 24.22.3）上从最新提交克隆运行 `node --test`，299 项通过、0 失败、2 项因该临时检出没有 MATLAB 二进制与工具包数据而跳过。另在 Linux 隔离安装官方 `0.4.1-alpha.1`，把本地工作副本挂入隔离 `web` profile（显式 `toolkitRoots` 与 `mcpServerPath`、`autoProvision: false`）：插件激活为 `phase: ready`，MATLAB R2025b、`matlab-mcp-server v0.18.0`、39 个技能组 / 221 个技能、探测 16 个工具 / 2 个资源；经配置路由把 `watchSkills` 从 `true` 改为 `false`（revision 0 → 1）后重挂仍为 `ready`，探测恢复为 16 工具 / 2 资源。隔离服务与临时目录已清理。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
