@@ -457,13 +457,13 @@ bundle/linux-x64/bin/matlab-mcp-server
 
 ### 4.23 面向 DSH 0.4.1：Agent Mode、Cordis 4.3.1 的存活规则与按需工具目录
 
-从 0.4.0-rc.1 到 0.4.1-alpha.1，官方升级指南中达到本插件使用表面的是 `v0.4.0-rc.2` 的 `new-text-file-permissions` 与 `v0.4.1-alpha.1` 的条目。逐条核对后，本插件使用的 `dsh-mcp-client`、`dsh-skill-filesystem`、`settings.describe/update`、`webServer.register`、`tools/pre-execute`/`guard`、Skill provider、`loader/volatile-update` 和五个客户端槽位仍保持原名与形状；`file-creation-mode` 不适用（插件只用自己的 `node:fs` 读写 `$DSH_HOME/matlab`，不调用 `ctx.fs` 的 `writeText/writeBytes`），`browser-binary-results`、`sidebar-text-preview` 与本插件无关，`inbox-admitting-projection` 也没有改变插件读取的 `SessionSnapshot.blank`、`session.snapshotEvents()` 与 `agent/inbox/spliced`。所有相关指南条目都检查过，本次没有需要按指南迁移的字段。
+从 0.4.0-rc.1 到 0.4.1-alpha.1，需要逐条核对的官方升级指南是 `v0.4.0-rc.2` 的 `new-text-file-permissions` 与 `v0.4.1-alpha.1` 的条目。逐条核对后，本插件使用的 `dsh-mcp-client`、`dsh-skill-filesystem`、`settings.describe/update`、`webServer.register`、`tools/pre-execute`/`guard`、Skill provider、`loader/volatile-update` 和五个客户端槽位仍保持原名与形状；`file-creation-mode` 不适用（插件只用自己的 `node:fs` 读写 `$DSH_HOME/matlab`，不调用 `ctx.fs` 的 `writeText/writeBytes`），`browser-binary-results`、`sidebar-text-preview` 与本插件无关，`inbox-admitting-projection` 也没有改变插件读取的 `SessionSnapshot.blank`、`session.snapshotEvents()` 与 `agent/inbox/spliced`。所有相关指南条目都检查过，本次没有需要按指南迁移的字段。
 
 **1）用 `ctx.use()`，保留旧运行时的 `ctx.plugin()`。** Cordis 4.3.1 把 `RegistryService.plugin()` 标为 `@deprecated`，官方代码改为 `ctx.use()`。插件新增 `mountChildPlugin()`：运行时存在 `ctx.use` 就调用它，否则继续用 `ctx.plugin`。这样 0.4.1 上走受支持的 API，同时不抬高 `engines.dsh` 的下界。开发依赖升到 `@deepseek-ai/cordis@4.3.1-alpha.1`，真实上下文契约测试在 4.3.1 上跑。
 
 **2）`fiber.task()` 只注册在仍存活的 fiber 上。** 0.4.1 的 Cordis 把生命周期错误拆成 `NOT_LIVE` / `DISPOSED`，`fiber.task()` 在非存活 fiber 上会抛 `FiberError('NOT_LIVE')`。`beginJob()` 现在先检查 `state.disposed` 与 `fiber.isLive === false`：卸载已经开始时直接回答 `started: false`（HTTP 路由仍返回可解释的 200），不再把生命周期错误抛给设置页；正常路径仍把下载放进 `fiber.task()`，由 `fiber.signal` 中止。`mountShutdown()` 的 abort 监听只清理状态与定时器，不改变 fiber 状态，符合 0.4.1 对 abort 监听器的新约束。
 
-**3）按需加载的 MCP 工具目录也随会话禁用一起遮蔽。** 0.4.1 的 `dsh-mcp-client` 在 `toolLoading: 'on-demand'` 时用 `mcp:<serverName>:tools` 这一段列出工具目录；此前插件只遮蔽 `mcp:<serverName>` 与 `mcp-resource-servers`，于是被临时禁用的对话里，工具本身虽被 `restrict`/`guard` 拦住，工具名称与描述仍会出现在这一节。现在 `ensurePromptMask()` 同时以空文本遮蔽 `mcp:<serverName>:tools`，会话禁用边界与 `localCatalog` 的真实输出一致。
+**3）按需加载的 MCP 工具目录也随会话禁用一起遮蔽。** 0.4.1 的 `dsh-mcp-client` 在 `toolLoading: 'on-demand'` 时用 `mcp:<serverName>:tools` 这一段列出工具目录；此前插件只遮蔽 `mcp:<serverName>` 与 `mcp-resource-servers`，于是被临时禁用的对话里，工具本身虽被 `restrict`/`guard` 拦住，工具名称与描述仍会出现在这一节。现在 `ensurePromptMask()` 同时以空文本遮蔽 `mcp:<serverName>:tools`，会话禁用边界与 `dsh-mcp-client` 的按需目录输出一致。
 
 **4）Agent Mode（`ptc`）不需要另一套挂载。** 0.4.1 的 Web/Desktop 默认进入 `ptc`：模型直接看到的是 `run_code`，其余工具作为 `run_code` 内的 `tools.*` 绑定出现。插件的连接器职责没有变化，仍只挂 `dsh-mcp-client` 与 `dsh-skill-filesystem`；PTC registry 由 agent preset 管理，插件不另注册根，也不改写 `run_code`。DSH 的绑定解析使用与原生工具相同的 scope 与 `tools.restrict()` 结果，因此被禁用对话的 `mcp__<serverName>__*` 绑定会被移除；内层调用仍经过 `tools.guard`，`exec.name` 仍是完整工具名，`skill` 的隐藏名检查也走同一路径。`buildMcpServerArgs()` 的 `--matlab-session-mode` 与 DSH 的会话模式无关（那是 MATLAB 会话复用选项，不是 DSH 的 `ptc`/`standard` 会话模式）。
 
