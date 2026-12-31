@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "MATLAB & Simulink Agentic Toolkit",
-    "description": "Load MathWorks MATLAB and Simulink skills and MATLAB MCP Server tools, unmodified. Runs on DSH 0.2.3 through 0.4.x.",
+    "description": "Load MathWorks MATLAB and Simulink skills and MATLAB MCP Server tools, unmodified. Runs on DSH 0.2.3 through 0.4.x; verified on 0.4.1, with support for Agent Mode.",
     "detail": "docs/DETAIL.md"
   }
 }

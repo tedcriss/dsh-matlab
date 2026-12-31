@@ -106,7 +106,7 @@ function host() {
 test('activates under real Cordis fiber rules', { skip }, async t => {
   const { mounts, overrides, config } = await fixture(t)
   const ctx = host()
-  const fiber = ctx.plugin(wired(overrides), config)
+  const fiber = typeof ctx.use === 'function' ? ctx.use(wired(overrides), config) : ctx.plugin(wired(overrides), config)
   // Rejects with `TypeError: Invalid effect` when activation resolves to a value.
   await fiber
   assert.equal(mounts.length, 2)

@@ -212,6 +212,8 @@ test('a disabled conversation gets tool, skill, and MCP-instruction masks', asyn
   assert.ok(shadowed.every(skill => skill.description === 'Unavailable in this conversation.'
     && skill.whenToUse === undefined))
   assert.equal(agent.sections.find(section => section.name === 'mcp:matlab')?.text, '')
+  assert.equal(agent.sections.find(section => section.name === 'mcp:matlab:tools')?.text, '',
+    'the on-demand MCP tool catalog is shadowed with the server instructions')
   const resourceSection = agent.sections.find(section => section.name === 'mcp-resource-servers')
   assert.ok(resourceSection, 'the shared MCP resource name list is shadowed per Agent')
   const resourceText = resourceSection.text()
@@ -282,7 +284,7 @@ test('a started conversation refuses to change and keeps its mask', async t => {
   assert.equal(refused.payload.code, 'session-started')
   assert.equal(store.isDisabled('s1'), true)
   assert.equal(agent.restricted.length, 1)
-  assert.equal(agent.sections.length, 2)
+  assert.equal(agent.sections.length, 3)
   assert.equal(manager.read('s1').payload.blank, false)
   assert.equal(manager.read('s1').payload.locked, true)
   manager.dispose()
@@ -462,7 +464,8 @@ test('installSessionToggles wires the injected host and exposes its read/write f
   assert.equal(changed.payload.disabled, true)
   assert.deepEqual(agent.restricted, [{ deny: ['mcp__matlab__a'] }])
   assert.equal(agent.providers.length, 1)
-  assert.deepEqual(agent.sections.map(section => section.name).sort(), ['mcp:matlab', DISABLED_PROMPT_SECTION].sort())
+  assert.deepEqual(agent.sections.map(section => section.name).sort(),
+    ['mcp:matlab', 'mcp:matlab:tools', DISABLED_PROMPT_SECTION].sort())
 
   // A newly created Agent also picks the durable decision up through its event.
   listeners['agent/created']({ agent })

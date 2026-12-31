@@ -5,6 +5,7 @@
 - **MATLAB MCP Server 工具** — `evaluate_matlab_code`、`run_matlab_file`、`run_matlab_test_file`、`check_matlab_code`、`detect_matlab_toolboxes`，以及两个 `guidelines://` 资源；
 - **MATLAB Agentic Toolkit 技能** — 24 个技能组、158 个 `SKILL.md`（按组按需加载）；
 - **Simulink Agentic Toolkit 技能** — 15 个技能组、56 个 `SKILL.md`，以及它的 `--extension-file` 工具扩展；与 MATLAB 技能包共用同一个 MCP Server，只是技能组不同。
+- **DSH 0.4.1 的 Agent Mode（`ptc`）** — 默认会话模式下 MCP 工具会作为 `run_code` 里的 `tools.*` 绑定出现；技能仍由 DSH 的 `skill` 工具加载。会话内临时禁用既移除绑定，也拒绝内层调用，Legacy 模式同样可用。
 - **对话内快捷菜单** — 发送框左侧“完全权限”右侧的 MATLAB 按钮：可对新对话临时禁用/启用本对话的 MATLAB 能力，一键重置 MCP 连接，或打开本插件详情页。临时禁用后，该对话看不到任何 MathWorks 技能名称、MCP 工具、schema 或服务器说明，并会收到“拒绝本对话中的 MATLAB 操作、请新开未禁用对话”的提示；重置只重建连接，不删除 MATLAB、技能包或设置。
 
 插件本身**不实现任何 MATLAB 能力**。它只做三件连接性的事：**找到** MathWorks 的二进制与技能目录，**校验**它能跑通（一次 MCP 握手），**挂载** DSH 自带的两个传输层（MCP 桥、技能目录提供方）。工具与技能内容全部是 MathWorks 原件，不复制、不改写、不重新打包。禁用边界也只使用 DSH 的 provider、Agent scope、system prompt 与 tool guard 扩展点。
@@ -42,7 +43,7 @@ MathWorks 侧       │                                                         
 | MATLAB MCP Server | v0.16.0 起验证；二进制与工具包都由插件装在 `$DSH_HOME/matlab`，缺失时自动下载；下载的二进制按 GitHub 公布的 `sha256` 校验，不一致拒绝安装 |
 | MATLAB Agentic Toolkit | 由插件把最新 Release 的源码包解压到 `$DSH_HOME/matlab/toolkits`（不读取 `~/.matlab/agentic-toolkits`，不 clone 仓库） |
 | Simulink Agentic Toolkit | 同上，装在同一目录下；它与 MATLAB 技能包共用同一个 MCP Server，只贡献自己的技能组与 `tools/tools.json` 工具扩展 |
-| DSH | **0.2.3-alpha.4 至 0.4.x**（`package.json` 的 `engines.dsh` 声明为 `>=0.2.3-alpha.4 <0.5.0-0`，已按 0.4.0-rc.1 的插件契约核对）；profile 中需组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
+| DSH | **0.2.3-alpha.4 至 0.4.x**（`package.json` 的 `engines.dsh` 声明为 `>=0.2.3-alpha.4 <0.5.0-0`，已按 0.4.1 的插件契约核对，并在 Linux DSH 0.4.1-alpha.1 上实测激活与设置保存；其默认 Agent Mode 的工具与技能挂载方式已兼容）；profile 中需组合 `@deepseek-ai/dsh-mcp-client` 与 `@deepseek-ai/dsh-skill-filesystem`（base bundle 自带） |
 
 依赖只属于插件自己：`$DSH_HOME/matlab` 是唯一的存放位置。机器上 `~/.matlab/agentic-toolkits` 里的副本（MathWorks 安装器装的）**不会被读取或复用**，所以同一个 MATLAB 不会在 DSH 里出现两份版本不一致的二进制或技能。
 

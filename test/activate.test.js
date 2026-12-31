@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 
-import { activate, configureSettingsPresentation, STATUS_PATH } from '../lib/activate.js'
+import { activate, configureSettingsPresentation, mountChildPlugin, STATUS_PATH } from '../lib/activate.js'
 import { API_PATHS } from '../lib/api.js'
 import { resolveOptions } from '../lib/options.js'
 import { binaryFileName } from '../lib/release.js'
@@ -1768,6 +1768,68 @@ test('a Cordis fiber task ties a background fetch to the plugin lifetime', async
   assert.equal(status.progress.active, false)
   assert.equal(status.phase, 'ready')
   assert.equal(mounts.length, 0, 'an unloading fiber must not mount a child')
+})
+
+test('a provisioning request on an unloading Cordis fiber does not register a task', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matlab-activate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  t.after(() => delete process.env.DSH_HOME)
+  isolatedGithubEnv(t)
+  const binary = await makeBinary(dir)
+  const controller = new AbortController()
+  const webServer = recordingWebServer()
+  const { ctx, routes } = fakeContext({ skills: {}, webServer })
+  let tasks = 0
+  const fiber = {
+    signal: controller.signal,
+    isLive: true,
+    task: callback => {
+      tasks += 1
+      return Promise.resolve(callback())
+    },
+  }
+  ctx.fiber = fiber
+  const status = await activate(ctx, baseConfig({ autoProvision: false, mcpServerPath: binary }), seams(binary))
+  assert.equal(status.phase, 'ready')
+  assert.equal(tasks, 0)
+
+  // Cordis 4.3.1 marks the fiber not live as soon as unloading starts; its
+  // task() then throws FiberError('NOT_LIVE'). A late route call must answer
+  // that no job started instead.
+  fiber.isLive = false
+  controller.abort()
+  const route = routes.find(candidate => candidate.path === API_PATHS.provision)
+  assert.ok(route?.handler, 'the provision mutation route is registered')
+  const response = await postJson(route, {})
+  assert.equal(response.status, 200)
+  assert.equal(response.json.started, false)
+  assert.equal(tasks, 0, 'no task is registered on a fiber that is not live')
+})
+
+test('child plugins prefer ctx.use and fall back to ctx.plugin on older Cordis', () => {
+  const calls = []
+  const modern = {
+    use: (plugin, config) => {
+      calls.push(['use', plugin, config])
+      return 'use-fiber'
+    },
+    plugin: () => {
+      throw new Error('ctx.plugin must not be called when ctx.use exists')
+    },
+  }
+  assert.equal(mountChildPlugin(modern, 'child-a', { value: 1 }), 'use-fiber')
+  const legacy = {
+    plugin: (plugin, config) => {
+      calls.push(['plugin', plugin, config])
+      return 'plugin-fiber'
+    },
+  }
+  assert.equal(mountChildPlugin(legacy, 'child-b', { value: 2 }), 'plugin-fiber')
+  assert.deepEqual(calls, [
+    ['use', 'child-a', { value: 1 }],
+    ['plugin', 'child-b', { value: 2 }],
+  ])
 })
 
 test('every activation synchronizes the package bundle for the current platform before discovery, even with autoProvision off', async t => {
