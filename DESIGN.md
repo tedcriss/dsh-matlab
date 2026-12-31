@@ -459,7 +459,7 @@ bundle/linux-x64/bin/matlab-mcp-server
 
 从 0.4.0-rc.1 到 0.4.1-alpha.1，需要逐条核对的官方升级指南是 `v0.4.0-rc.2` 的 `new-text-file-permissions` 与 `v0.4.1-alpha.1` 的条目。逐条核对后，本插件使用的 `dsh-mcp-client`、`dsh-skill-filesystem`、`settings.describe/update`、`webServer.register`、`tools/pre-execute`/`guard`、Skill provider、`loader/volatile-update` 和五个客户端槽位仍保持原名与形状；`file-creation-mode` 不适用（插件只用自己的 `node:fs` 读写 `$DSH_HOME/matlab`，不调用 `ctx.fs` 的 `writeText/writeBytes`），`browser-binary-results`、`sidebar-text-preview` 与本插件无关，`inbox-admitting-projection` 也没有改变插件读取的 `SessionSnapshot.blank`、`session.snapshotEvents()` 与 `agent/inbox/spliced`。所有相关指南条目都检查过，本次没有需要按指南迁移的字段。
 
-**1）用 `ctx.use()`，保留旧运行时的 `ctx.plugin()`。** Cordis 4.3.1 把 `RegistryService.plugin()` 标为 `@deprecated`，官方代码改为 `ctx.use()`。插件新增 `mountChildPlugin()`：运行时存在 `ctx.use` 就调用它，否则继续用 `ctx.plugin`。这样 0.4.1 上走受支持的 API，同时不抬高 `engines.dsh` 的下界。开发依赖升到 `@deepseek-ai/cordis@4.3.1-alpha.1`，真实上下文契约测试在 4.3.1 上跑。
+**1）用 `ctx.use()`，保留旧运行时的 `ctx.plugin()`。** Cordis 4.3.1 把 `RegistryService.plugin()` 标为 `@deprecated`，官方代码改为 `ctx.use()`。插件新增 `mountChildPlugin()`：只检查 `ctx.registry.use`，存在就调用它，否则继续用 `ctx.plugin`。不能直接在 `ctx` 上探 `ctx.use`：Cordis 4.1–4.3 的 context 代理会把未知属性当服务读取，抛出 `cannot get property "use" without inject`；DSH 0.4.0-rc.2（Cordis 4.3.0，尚无 `use`）上正是这样让 1.3.19 激活失败，1.3.20 改为 `registry.use` 后在 0.4.0-rc.2 上复测为 `ready`。这样 0.4.1 上走受支持的 API，同时不抬高 `engines.dsh` 的下界。开发依赖升到 `@deepseek-ai/cordis@4.3.1-alpha.1`，真实上下文契约测试在 4.3.1 上跑。
 
 **2）`fiber.task()` 只注册在仍存活的 fiber 上。** 0.4.1 的 Cordis 把生命周期错误拆成 `NOT_LIVE` / `DISPOSED`，`fiber.task()` 在非存活 fiber 上会抛 `FiberError('NOT_LIVE')`。`beginJob()` 现在先检查 `state.disposed` 与 `fiber.isLive === false`：卸载已经开始时直接回答 `started: false`（HTTP 路由仍返回可解释的 200），不再把生命周期错误抛给设置页；正常路径仍把下载放进 `fiber.task()`，由 `fiber.signal` 中止。`mountShutdown()` 的 abort 监听只清理状态与定时器，不改变 fiber 状态，符合 0.4.1 对 abort 监听器的新约束。
 
@@ -468,6 +468,7 @@ bundle/linux-x64/bin/matlab-mcp-server
 **4）Agent Mode（`ptc`）不需要另一套挂载。** 0.4.1 的 Web/Desktop 默认进入 `ptc`：模型直接看到的是 `run_code`，其余工具作为 `run_code` 内的 `tools.*` 绑定出现。插件的连接器职责没有变化，仍只挂 `dsh-mcp-client` 与 `dsh-skill-filesystem`；PTC registry 由 agent preset 管理，插件不另注册根，也不改写 `run_code`。DSH 的绑定解析使用与原生工具相同的 scope 与 `tools.restrict()` 结果，因此被禁用对话的 `mcp__<serverName>__*` 绑定会被移除；内层调用仍经过 `tools.guard`，`exec.name` 仍是完整工具名，`skill` 的隐藏名检查也走同一路径。`buildMcpServerArgs()` 的 `--matlab-session-mode` 与 DSH 的会话模式无关（那是 MATLAB 会话复用选项，不是 DSH 的 `ptc`/`standard` 会话模式）。
 
 **验证（2026-12-31）。** 本机 Node 24.22.3 上 `node --test` 共 300 项全部通过（含真实 Cordis 4.3.1-alpha.1 契约测试）。在 Linux `blsc-beijing` 的隔离目录安装官方 DSH 0.4.1-alpha.1，用 `web` 模板建隔离的 `web-matlab-041` profile 并挂载本地工作副本：`/plugin/matlab/status` 为 `phase: ready`，MATLAB R2025b、`matlab-mcp-server v0.18.0`、两个工具包、39 个技能组全部就绪，探测 16 个工具 / 2 个资源；经插件页面保存 `watchSkills`（revision 0 → 1）后重挂仍为 `ready`，探测仍为 16 工具 / 2 资源。该 profile 使用 0.4.1 的默认 web composition（含 `preset-ptc`），验证了插件在新宿主上的激活、MCP 挂载与设置重挂；测试进程与临时目录在验证后清理。
+同一天还发现并修复了上述 `ctx.use` 探测问题：1.3.19 的隔离测试在 DSH 0.4.0-rc.2 上因 `cannot get property "use" without inject` 未激活；修复后的工作副本（1.3.20）在同一宿主上用隔离 profile 测到 `phase: ready`、16 工具 / 2 资源，保存 `watchSkills`（revision 0 → 1）重挂后仍为 `ready`。
 
 ## 5. 失败模式
 

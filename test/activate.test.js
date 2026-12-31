@@ -1807,19 +1807,27 @@ test('a provisioning request on an unloading Cordis fiber does not register a ta
   assert.equal(tasks, 0, 'no task is registered on a fiber that is not live')
 })
 
-test('child plugins prefer ctx.use and fall back to ctx.plugin on older Cordis', () => {
+test('child plugins use registry.use and fall back to ctx.plugin without probing ctx.use', () => {
   const calls = []
   const modern = {
-    use: (plugin, config) => {
-      calls.push(['use', plugin, config])
-      return 'use-fiber'
+    registry: {
+      use: (plugin, config) => {
+        calls.push(['use', plugin, config])
+        return 'use-fiber'
+      },
     },
     plugin: () => {
-      throw new Error('ctx.plugin must not be called when ctx.use exists')
+      throw new Error('ctx.plugin must not be called when registry.use exists')
     },
   }
   assert.equal(mountChildPlugin(modern, 'child-a', { value: 1 }), 'use-fiber')
   const legacy = {
+    // Cordis 4.3.0's context proxy rejects an unknown property read; probing
+    // ctx.use here used to abort activation on DSH 0.4.0-rc.2.
+    get use() {
+      throw new Error('cannot get property "use" without inject')
+    },
+    registry: {},
     plugin: (plugin, config) => {
       calls.push(['plugin', plugin, config])
       return 'plugin-fiber'
