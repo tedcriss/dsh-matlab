@@ -258,7 +258,9 @@ test('reports a missing settings service and a stale revision', async () => {
 
   const settings = {
     update: async () => {
-      throw new Error('settings changed since revision 2')
+      const error = new Error('settings changed since revision 2')
+      error.code = 'SETTINGS_CONFLICT'
+      throw error
     },
   }
   const conflicted = fakeState({ ctx: fakeContext({ settings }).ctx })

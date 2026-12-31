@@ -24,6 +24,14 @@ import { resolveOptions } from '../lib/options.js'
 
 const CLIENT_SOURCE = await readFile(join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'client.js'), 'utf8')
 
+test('the bundle detail hides its duplicate single-component row list', () => {
+  // DSH 0.4 has no manifest or slot API to hide a bundle's "Included
+  // components" rows. The detail page of this one-row bundle therefore scopes a
+  // presentation rule to its own data-plugin-detail attribute, leaving the
+  // bundle-level switch as the only control shown for enabling the plugin.
+  assert.match(CLIENT_SOURCE, /\[data-plugin-detail='dsh-matlab'\] \[data-plugin-rows\]\{display:none\}/u)
+})
+
 /**
  * The Web shell's module loader, captured once: the script registers a factory,
  * and every page under test calls that factory for its own module instance.

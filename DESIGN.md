@@ -470,6 +470,14 @@ bundle/linux-x64/bin/matlab-mcp-server
 **验证（2026-12-31）。** 本机 Node 24.22.3 上 `node --test` 共 300 项全部通过（含真实 Cordis 4.3.1-alpha.1 契约测试）。在 Linux `blsc-beijing` 的隔离目录安装官方 DSH 0.4.1-alpha.1，用 `web` 模板建隔离的 `web-matlab-041` profile 并挂载本地工作副本：`/plugin/matlab/status` 为 `phase: ready`，MATLAB R2025b、`matlab-mcp-server v0.18.0`、两个工具包、39 个技能组全部就绪，探测 16 个工具 / 2 个资源；经插件页面保存 `watchSkills`（revision 0 → 1）后重挂仍为 `ready`，探测仍为 16 工具 / 2 资源。该 profile 使用 0.4.1 的默认 web composition（含 `preset-ptc`），验证了插件在新宿主上的激活、MCP 挂载与设置重挂；测试进程与临时目录在验证后清理。
 同一天还发现并修复了上述 `ctx.use` 探测问题：1.3.19 的隔离测试在 DSH 0.4.0-rc.2 上因 `cannot get property "use" without inject` 未激活；修复后的工作副本（1.3.20）在同一宿主上用隔离 profile 测到 `phase: ready`、16 工具 / 2 资源，保存 `watchSkills`（revision 0 → 1）重挂后仍为 `ready`。
 
+### 4.24 面向 DSH 0.4.x 的兼容下界与单一组件展示
+
+上游最新标签为 `dsh-v0.4.1-alpha.1`，但兼容范围仍按“宿主 `0.4.0-rc.1`、blsc-beijing `0.4.0-rc.2` 与上游最新版三者的交集”确定。因此 `engines.dsh` 从 `>=0.2.3-alpha.4 <0.5.0-0` 收窄为 `>=0.4.0-rc.1 <0.5.0-0`：0.2.x 与 0.3.x 的候选版会被 DSH 明确拒绝，不再为它们保留兜底。
+
+**1）移除 DSH 0.4 之前的面接口兜底。** `configureSettingsPresentation()` 直接按 0.4 的契约调用 `settings.configure({ auto: false }, ctx.fiber)`，不再检查 `configure` 是否存在；配置冲突只认 0.4 的稳定错误码 `SETTINGS_CONFLICT`，不再解析错误文案。`ctx.use()` / `ctx.plugin()` 的二选一保留，因为本机宿主是 Cordis 4.3.0（尚无 `use`），而上游 0.4.1-alpha.1 是 Cordis 4.3.1（`plugin` 已弃用）；它是当前兼容区间内两个真实版本的差异，不是旧版本遗留。
+
+**2）插件详情页不再暴露重复的组件开关。** dsh-matlab 的 bundle patch 只插入 `matlab-agentic` 一个组件行。DSH 0.4 的插件管理器会在“包含的组件”里为每个声明的行画一个开关，而页面顶部已有控制整个 bundle 的启用开关；两者对只有一个组件的本插件功能完全等价。逐项检查 DSH 0.4.0-rc.1 与上游 0.4.1-alpha.1 的插件管理器、bundle 清单和 slot 合约后，没有可用于隐藏某一行或禁止切换某个行的公开清单字段或 slot（`plugins.bundle.config` / `plugins.bundle.settings` 只能追加内容，不能移除宿主绘制的行列表；匿名 Loader 行虽不出现在列表里，却会失去 `id: matlab-agentic` 的稳定配置入口）。因此本次在插件自己的客户端样式里加入一条仅匹配本插件详情页的展示规则：`[data-plugin-detail='dsh-matlab'] [data-plugin-rows] { display: none }`。它只隐藏重复的行列表，不修改宿主状态或开关语义；bundle 关闭时本插件的客户端模块不加载，但此时宿主本来也不渲染组件开关，所以两种状态下都不存在可调整的组件开关，顶部 bundle 开关是唯一控制。这不是 DSH 的正式组件可见性 API；若以后官方提供该能力，应替换这条窄 CSS 规则。
+
 ## 5. 失败模式
 
 每条失败都有确定的归属和可读的后果：
@@ -513,8 +521,8 @@ bundle/linux-x64/bin/matlab-mcp-server
 ## 6. 兼容性与版本
 
 - 插件对 DSH 侧只依赖两个公开包：`@deepseek-ai/dsh-mcp-client` 的 `StdioConfig`（`transport/serverName/command/args/env/cwd/toolCallTimeoutMs/toolLoading/startupTimeoutMs/failOnStartupError`）与 `@deepseek-ai/dsh-skill-filesystem` 的 `Config`（`providerName/includeDefaultRoots/customSkillDirs/watch`）。二者都是稳定文档化字段；
-- 从 DSH 0.4.0 起，插件还按官方范式接了三个**可选**面：用 `settings.configure({ auto: false }, ctx.fiber)` 声明自带设置页（settings 服务没有 `configure` 时跳过）；用 Cordis 4.3 的 `Fiber.signal` / `Fiber.task` 在卸载时中止并等待后台下载（旧版 Cordis 没有这两个成员时回退到原路径）；`probeMcpServer` 接受 fiber signal 以在卸载时结束探测子进程。这三项都有测试，见 §4.20；DSH 0.4.1 起另按 §4.23 优先用 `ctx.use()`、在 `fiber.task()` 前检查 fiber 存活、并遮蔽按需工具目录；
-- 支持的 DSH 版本写在 `engines.dsh`（`>=0.2.3-alpha.4 <0.5.0-0`），见 §4.16、§4.20 与 §4.23；已实测的运行时是 `0.2.3-alpha.4`（Windows，MATLAB R2023b）、`0.3.0-rc.1`（Linux，MATLAB R2025b）、`0.4.0-rc.1` 与 `0.4.1-alpha.1`（Linux，MATLAB R2025b），都能激活到 `phase: ready` 并跑通真实 MCP 调用；0.4.1 的 Agent Mode 兼容性由代码路径与测试覆盖，真实宿主冒烟验证记录见 §4.23；
+- DSH 0.4 的契约现在是下界：用 `settings.configure({ auto: false }, ctx.fiber)` 声明自带设置页；用 Cordis 4.3 的 `Fiber.signal` / `Fiber.task` 在卸载时中止并等待后台下载；配置冲突只认 `SETTINGS_CONFLICT`；`probeMcpServer` 接受 fiber signal 以在卸载时结束探测子进程。这些都有测试，见 §4.20 与 §4.24；DSH 0.4.1 起另按 §4.23 优先用 `ctx.use()`、在 `fiber.task()` 前检查 fiber 存活、并遮蔽按需工具目录；
+- 支持的 DSH 版本写在 `engines.dsh`（`>=0.4.0-rc.1 <0.5.0-0`），见 §4.23 与 §4.24；0.2.x / 0.3.x 不再受支持。当前兼容区间内的实测运行时是 `0.4.0-rc.1`（Windows）、`0.4.0-rc.2`（Linux，blsc-beijing）与 `0.4.1-alpha.1`（Linux，上游最新）；0.4.1 的 Agent Mode 兼容性由代码路径与测试覆盖，真实宿主冒烟验证记录见 §4.23；
 - 插件自身的版本只在 `package.json` 里写一次：`lib/version.js` 读它，MCP 探测的 `clientInfo` 与状态路由的 `plugin`/`version` 都取自那里，发版时不必改第二处；
 - `peerDependencies` 用 `*`：真实的解析由 DSH 运行时的安装范围（installation scope）提供，写死小版本反而会在 DSH 升级时阻止加载；
 - MATLAB 侧只依赖**文档化的 CLI 与文件格式**：`--matlab-*` 参数、`bin/` 布局、Release 资产名、`manifest.yaml` 的 `skill-groups` / `mcp-server-extensions`、`skills-catalog/<group>/<skill>/SKILL.md`。这些是 MathWorks 公开契约，插件不含版本号判断，因此新版工具包无需改插件；
@@ -582,7 +590,7 @@ bundle/linux-x64/bin/matlab-mcp-server
 - **下载路线由用户显式选择，不读市场 / 环境路线**（§4.10）：三种模式 `direct` / `prefix` / `proxy` 各自只有一条路线，没有回退链、测速排名、区域、市场 `state.json` 或 `DSHM_GITHUB_PROXY` 选路；旧的 `useProxy` / `downloadRegion` 只为迁移保留。这样同一个问题只有一个答案，也不会因为 DSH 市场状态格式变化而“插件坏了”。
 - **代理只认显式模式**（§4.19）：只有 `downloadMode: 'proxy'` 才解析并使用 `proxyUrl` 指定的 http(s)/socks5 代理；插件**不读** `HTTP_PROXY`/`HTTPS_PROXY` 作为自己的路线，也不探测系统代理。`direct` / `prefix` 使用 socket 级直连传输，因此也不会被 DSH 0.4 对全局 `fetch` 的环境代理包装影响。三种协议之外的代理（socks4、PAC 脚本）不支持。
 - **首次启动有一段“工具还没出现”的窗口**：Windows x64 / Linux x64 的 Release 包在首次激活时从包内复制依赖，通常无需网络（§4.21）；未打包平台或清空后重新获取时，下载仍在后台（历史实测二进制 52 秒、工具包 2.4 秒），期间模型看不到 MATLAB 工具与技能，`status.phase` 为 `provisioning`。这是为了不越过 DSH Desktop 的 60 秒启动上限（§4.7）；想让首次启动等到完成，用 `provisionWaitMs`（但必须 ≤ 60 秒）。
-- **后台挂载依赖 Cordis 的延迟 `ctx.use` / `ctx.plugin`**：DSH 0.4.0 起用 `Fiber.task` / `Fiber.signal` 在卸载时中止并等待后台下载（§4.20），任务不会再在 inactive ctx 上挂子插件；DSH 0.4.1 起 `fiber.task()` 对非存活 fiber 抛 `NOT_LIVE`，`beginJob()` 会先检查存活并拒绝启动（§4.23）。没有这两个成员的老 Cordis 仍是原行为——后台挂载会以 “inactive context” 失败并被记录为 `status.error`，但不会污染进程。成功路径已由 `test/activate.test.js` 的“never holds activation”用例覆盖。
+- **后台挂载依赖 Cordis 的延迟 `ctx.use` / `ctx.plugin`**：DSH 0.4.0 起用 `Fiber.task` / `Fiber.signal` 在卸载时中止并等待后台下载（§4.20），任务不会再在 inactive ctx 上挂子插件；DSH 0.4.1 起 `fiber.task()` 对非存活 fiber 抛 `NOT_LIVE`，`beginJob()` 会先检查存活并拒绝启动（§4.23）。DSH 0.2.x / 0.3.x 已不在兼容范围内（§4.24），因此不再承诺没有这两个成员时的行为。成功路径已由 `test/activate.test.js` 的“never holds activation”用例覆盖。
 - **设置页的字段集合等于 volatile 集合**：想从页面改一个字段，就得把它标成 `.volatile()`，代价是该字段的变更不再走“重启插件”的默认语义，而由本插件自己重挂（§4.11）。这是有意的交换：页面要即时生效，就必须自己承担重挂的正确性，而重挂路径有测试覆盖；若将来某个字段需要“重启才生效”的语义，就别把它放进页面。
 - **进度对话框可以取消**（§4.18）：取消只中止这一次传输，删掉未完成的临时文件，已安装的版本与正在运行的连接都不动；关掉对话框仍然只是隐藏，后台继续。
 - **stdio 路径上多一个桥进程**（§4.13）：只改 initialize，其余透传；如果将来 DSH 的 MCP 客户端支持 `clientInfo.title`，这个桥应当直接删掉。

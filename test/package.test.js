@@ -105,7 +105,7 @@ test('declares the DSH releases it supports, so an upgrade refuses only what it 
   // exclude the next major while still accepting its candidates: plain `<0.5.0`
   // would also admit `0.5.0-rc.1`.
   assert.equal(typeof engines?.dsh, 'string')
-  assert.equal(engines.dsh, '>=0.2.3-alpha.4 <0.5.0-0')
+  assert.equal(engines.dsh, '>=0.4.0-rc.1 <0.5.0-0')
   assert.equal(engines?.node, '>=22.6')
 })
 

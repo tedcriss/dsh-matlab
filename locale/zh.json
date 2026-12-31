@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "MATLAB 与 Simulink 智能体工具包",
-    "description": "直接加载 MathWorks 的 MATLAB / Simulink 技能包与 MATLAB MCP Server 工具，不做改写。支持 DSH 0.2.3 至 0.4.x，已在 0.4.1 上验证，兼容 Agent Mode。",
+    "description": "直接加载 MathWorks 的 MATLAB / Simulink 技能包与 MATLAB MCP Server 工具，不做改写。支持 DSH 0.4.0-rc.1 起的 0.4.x，已在 0.4.0-rc.1、0.4.0-rc.2 与 0.4.1-alpha.1 上验证，兼容 Agent Mode。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

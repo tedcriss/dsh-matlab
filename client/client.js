@@ -486,6 +486,12 @@ window.__ModuleLoader__.load({
 /* The bundle page is a 960px column of the plugin page: the form fills it, so
    its hairlines line up with the sections the host draws above. */
 .mp-page[data-view='page']{max-width:100%}
+/* DSH lists a bundle's rows under "Included components". matlab-agentic is
+   this bundle's only row, and the bundle switch above it already controls the
+   whole plugin, so that duplicate row switch is removed. The selector is
+   scoped to this package's own detail page and leaves every other bundle's
+   component list untouched. */
+[data-plugin-detail='dsh-matlab'] [data-plugin-rows]{display:none}
 @media (max-width:767px){.mp-page[data-view='section']{--mp-bleed:16px}}
 .mp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 

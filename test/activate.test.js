@@ -1717,15 +1717,7 @@ test('declares its own settings page when the settings service arrives', () => {
   assert.deepEqual(disposers, ['configure'])
 })
 
-test('a settings service without configure leaves activation unchanged', () => {
-  let callback
-  configureSettingsPresentation({
-    inject: (_deps, injected) => { callback = injected },
-  })
-  assert.doesNotThrow(() => callback({
-    settings: {},
-    effect: factory => factory(),
-  }))
+test('an absent settings service leaves activation unchanged', () => {
   assert.doesNotThrow(() => configureSettingsPresentation({}))
 })
 
